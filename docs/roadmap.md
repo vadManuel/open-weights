@@ -121,6 +121,10 @@ Where things stand and what's next. Update this as items land.
   the person; one estimate a week weighted by each method's margin, readings under it, by-week
   history; optional 7-site calipers; smart-scale body fat from Health weighted low; body fat
   shows only in Estimated body fat; the assistant logs scans and reads body.body_fat
+- Plan tab rework: the program as a board of weeks (each day's session by kind, done, skipped,
+  today, the week's usual effort), then Up next for the coming week; a session done late counts
+  for the day it was planned. The same day symbols on Today's week and the widgets. A saved
+  workout's effort can be changed (#43)
 
 ## Next (agreed, not started)
 
@@ -132,6 +136,12 @@ Where things stand and what's next. Update this as items land.
    record types from the development environment (CloudKit Console).
 3. Restoring gyms, plans and settings from a JSON export (iCloud backup restores everything;
    a JSON export's workouts come back through the assistant).
+4. **Plan when a program ends** (designed: canvas page "Plan tab rework", Other states): today
+   the finished program drops off Plan and, with nothing else planned, Plan shows the new-user
+   "No plan yet" screen. Instead keep the board as the record ("Done, 42 of 48 sessions", every
+   week ticked or dashed, "Ended Jan 31.") with a "Next block" card under it and a button that
+   copies a message for the assistant; a new program takes the board over. Wanted before the
+   current program's last week.
 
 ## Later
 
