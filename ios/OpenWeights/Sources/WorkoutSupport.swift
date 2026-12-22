@@ -97,7 +97,8 @@ extension AppModel {
 
     func addSet(item i: Int) {
         guard var last = activeWorkout?.items[safe: i]?.sets.last else { return }
-        last.id = UUID(); last.done = false
+        // Changing a saved workout: no tick, so an added set counts as done.
+        last.id = UUID(); last.done = activeWorkout?.editing != nil
         activeWorkout?.items[i].sets.append(last)
     }
 

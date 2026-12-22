@@ -269,7 +269,7 @@ struct ExerciseCard: View {
             // Finished exercises fold on their own; any exercise folds when its header is tapped.
             if expanded == false || (allDone && expanded != true) {
                 CollapsedCard(title: item.name, summary: allDone ? item.doneSummary(unit: model.units.load.rawValue) : item.openSummary,
-                              done: allDone) { withAnimation(.snappy) { expanded = true } }
+                              done: model.activeWorkout?.editing != nil ? nil : allDone) { withAnimation(.snappy) { expanded = true } }
             } else {
                 VStack(alignment: .leading, spacing: 12) {
                     ExerciseHeader(item: item, index: index) { withAnimation(.snappy) { expanded = false } }
@@ -284,7 +284,8 @@ struct ExerciseCard: View {
                                    isCurrent: current == .init(item: index, set: j),
                                    canHold: item.canHold == true,
                                    onHold: { on in model.setHold(on, item: index, set: j) },
-                                   onTime: { timing = j }, onRemove: { model.removeSet(item: index, set: j) }) { done in
+                                   onTime: { timing = j }, onRemove: { model.removeSet(item: index, set: j) },
+                                   showsDone: model.activeWorkout?.editing == nil) { done in
                                 model.toggled(item: index, set: j, done: done)
                             }
                         }
@@ -396,14 +397,15 @@ struct ExerciseHeader: View {
 struct CollapsedCard: View {
     let title: String
     let summary: String
-    var done = true
+    /// Done: the tick; not yet: an empty ring; nil (changing a saved workout): no mark.
+    var done: Bool? = true
     let expand: () -> Void
 
     var body: some View {
         Button(action: expand) {
             HStack(spacing: 12) {
-                if done { DoneMark(size: 32) }
-                else { Circle().strokeBorder(Palette.stroke, lineWidth: 2).frame(width: 32, height: 32).accessibilityHidden(true) }
+                if done == true { DoneMark(size: 32) }
+                else if done == false { Circle().strokeBorder(Palette.stroke, lineWidth: 2).frame(width: 32, height: 32).accessibilityHidden(true) }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.headline).foregroundStyle(Palette.text)
                     Text(summary).font(.footnote).monospacedDigit().foregroundStyle(Palette.secondary)
@@ -435,6 +437,8 @@ struct SetRow: View {
     /// Swipe the row of fields to remove the set (the swipe covers just that row, so the
     /// Remove button is the row's height and lines up with it).
     var onRemove: (() -> Void)? = nil
+    /// No tick when changing a saved workout (#44): every set there is done; swipe to remove.
+    var showsDone = true
     var onToggle: (Bool) -> Void = { _ in }
     @ScaledMetric(relativeTo: .title3) private var height: CGFloat = 52
 
@@ -490,14 +494,16 @@ struct SetRow: View {
                     NumberWell(unit: "reps", value: Binding(get: { set.reps.map(Double.init) }, set: { set.reps = $0.map { Int($0) } }),
                                done: set.done, height: height, decimals: false)
                 }
-                RPEMenu(rpe: $set.rpe, height: height)
-                DoneButton(done: set.done, height: height) {
-                    let done = !set.done
-                    if done { set.fillFromTarget() }
-                    set.done = done
-                    onToggle(done)
+                RPEMenu(rpe: $set.rpe, height: height, repsLeft: measure == .loadReps || measure == .bodyweight)
+                if showsDone {
+                    DoneButton(done: set.done, height: height) {
+                        let done = !set.done
+                        if done { set.fillFromTarget() }
+                        set.done = done
+                        onToggle(done)
+                    }
+                    .accessibilityLabel("Set \(label) done")
                 }
-                .accessibilityLabel("Set \(label) done")
             }
             .removableSet(name: "set \(label)", remove: onRemove)
             // The red lane ends at the row's own edge, not past the card.
@@ -599,22 +605,54 @@ struct RPEMenu: View {
     @Binding var rpe: Double?
     var height: CGFloat = 52
     var values: [Double] = [6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10]
+    /// A rep set: the menu leads with the question asked after an exercise ("how many more
+    /// could you have done?"), its three answers, and shows them in words (RPE 10, 8.5, 7).
+    var repsLeft = false
 
     var body: some View {
+        let left = repsLeft ? RepsLeft.exact(rpe) : nil
         Menu {
-            Button("No RPE") { rpe = nil }
-            ForEach(values, id: \.self) { v in Button("RPE \(TrainingMath.number(v))") { rpe = v } }
+            if repsLeft {
+                Section("How many more could you have done?") {
+                    ForEach(RepsLeft.allCases.reversed(), id: \.self) { r in
+                        Button { rpe = r.rpe } label: {
+                            if left == r { Label(r.words, systemImage: "checkmark") } else { Text(r.words) }
+                        }
+                    }
+                }
+                Menu("Exact RPE") {
+                    ForEach(values, id: \.self) { v in Button("RPE \(TrainingMath.number(v))") { rpe = v } }
+                }
+                Button("Clear") { rpe = nil }
+            } else {
+                Button("No RPE") { rpe = nil }
+                ForEach(values, id: \.self) { v in Button("RPE \(TrainingMath.number(v))") { rpe = v } }
+            }
         } label: {
             VStack(spacing: 0) {
-                Text("RPE").font(.caption2.weight(.bold)).foregroundStyle(Palette.tertiary)
-                Text(rpe.map { TrainingMath.number($0) } ?? "–").font(.subheadline.weight(.bold)).monospacedDigit()
-                    .foregroundStyle(Palette.text)
+                Text(left == nil ? "RPE" : "Left").font(.caption2.weight(.bold)).foregroundStyle(Palette.tertiary)
+                Text(left?.short ?? rpe.map { TrainingMath.number($0) } ?? "–").font(.subheadline.weight(.bold)).monospacedDigit()
+                    .foregroundStyle(Palette.text).minimumScaleFactor(0.8).lineLimit(1)
             }
             .frame(width: 48, height: height)
             .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.stroke) } // 3:1 (#16)
             .contentShape(Rectangle())
         }
-        .accessibilityLabel("RPE \(rpe.map { TrainingMath.number($0) } ?? "not set")")
+        .accessibilityLabel(left.map { "Reps left: \($0.words)" } ?? "RPE \(rpe.map { TrainingMath.number($0) } ?? "not set")")
+    }
+}
+
+extension RepsLeft {
+    /// Only the answers themselves (10, 8.5, 7); other RPEs show as numbers.
+    static func exact(_ rpe: Double?) -> RepsLeft? {
+        guard let rpe else { return nil }
+        return allCases.first { $0.rpe == rpe }
+    }
+    var words: String {
+        switch self { case .noneLeft: "None left"; case .oneOrTwo: "1–2 left"; case .threePlus: "3+ left" }
+    }
+    var short: String {
+        switch self { case .noneLeft: "0"; case .oneOrTwo: "1–2"; case .threePlus: "3+" }
     }
 }
 
@@ -659,7 +697,7 @@ struct GroupCard: View {
             if expanded == false || (rounds > 0 && roundsDone >= rounds && expanded != true) {
                 CollapsedCard(title: "\(kind) \(letter): " + indices.compactMap { w.items[safe: $0]?.name }.joined(separator: ", "),
                               summary: roundsDone >= rounds ? "All \(rounds) rounds done" : "\(roundsDone) of \(rounds) rounds done",
-                              done: rounds > 0 && roundsDone >= rounds) { withAnimation(.snappy) { expanded = true } }
+                              done: w.editing != nil ? nil : rounds > 0 && roundsDone >= rounds) { withAnimation(.snappy) { expanded = true } }
             } else {
             VStack(alignment: .leading, spacing: 12) {
                 Button { withAnimation(.snappy) { expanded = false } } label: {
@@ -716,7 +754,8 @@ struct GroupCard: View {
                             if let item = w.items[safe: i], r < item.sets.count, item.sets[r].standIn != true {
                                 SetRow(set: model.binding(item: i, set: r), label: "\(letter)\(n + 1)", measure: item.measure,
                                        unit: model.units.load.rawValue, implement: item.implement,
-                                       isCurrent: current == .init(item: i, set: r), onRemove: { model.removeSet(item: i, set: r) }) { done in
+                                       isCurrent: current == .init(item: i, set: r), onRemove: { model.removeSet(item: i, set: r) },
+                                       showsDone: w.editing == nil) { done in
                                     model.toggled(item: i, set: r, done: done)
                                 }
                             }
@@ -760,7 +799,7 @@ struct CardioCard: View {
                               summary: [c.minutes.map { "\(TrainingMath.number($0, places: 0)) min" },
                                         c.distance.flatMap { d in unit.map { "\(TrainingMath.number(d, places: 2)) \($0.label)" } }]
                                 .compactMap { $0 }.joined(separator: " · "),
-                              done: c.done) { withAnimation(.snappy) { folded = false } }
+                              done: model.activeWorkout?.editing != nil ? nil : c.done) { withAnimation(.snappy) { folded = false } }
             } else {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
@@ -800,11 +839,16 @@ struct CardioCard: View {
                 HStack(spacing: 8) {
                     RPEMenu(rpe: binding.rpe, height: height, values: Array(stride(from: 1.0, through: 10, by: 1)))
                     Spacer()
-                    DoneButton(done: c.done, height: height) { binding.wrappedValue.done.toggle() }
-                        .accessibilityLabel("\(CardioSection.label(c.modality)) done")
+                    if model.activeWorkout?.editing == nil {
+                        DoneButton(done: c.done, height: height) { binding.wrappedValue.done.toggle() }
+                            .accessibilityLabel("\(CardioSection.label(c.modality)) done")
+                    }
                 }
             }
             .card(padding: 14)
+            // Changing a saved workout: no tick, so a swipe removes it.
+            .swipeToDelete("Remove", name: CardioSection.label(c.modality),
+                           perform: model.activeWorkout?.editing == nil ? nil : { model.activeWorkout?.cardio.remove(at: index) })
             }
         }
     }

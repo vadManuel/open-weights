@@ -419,14 +419,18 @@ final class AppModel {
 
     func addExercise(_ id: String) {
         guard var w = activeWorkout,
-              let item = try? workouts.item(for: id, group: (w.items.map(\.group).max() ?? -1) + 1, gym: gyms.first { $0.id == w.gymId })
+              var item = try? workouts.item(for: id, group: (w.items.map(\.group).max() ?? -1) + 1, gym: gyms.first { $0.id == w.gymId })
         else { return }
+        // Changing a saved workout: there's no tick, so what's added counts as done.
+        if w.editing != nil { item.sets = item.sets.map { var s = $0; s.fillFromTarget(); s.done = true; return s } }
         w.items.append(item)
         activeWorkout = w
     }
 
     func addCardio(_ modality: String) {
-        activeWorkout?.cardio.append(.init(modality: modality, indoor: nil))
+        var c = WorkoutDraft.CardioItem(modality: modality, indoor: nil)
+        c.done = activeWorkout?.editing != nil // no tick while changing a saved workout
+        activeWorkout?.cardio.append(c)
     }
 
     // MARK: Rest timer
