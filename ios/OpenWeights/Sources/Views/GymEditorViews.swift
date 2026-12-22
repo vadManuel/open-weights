@@ -116,6 +116,33 @@ struct GymEditor: View {
     @Environment(AppModel.self) private var model
     @State var gym: Gym
     @State private var open: GymArea?
+    @State private var saving: Task<Void, Never>?
+
+    /// The gym as its screens edit it. Each change is saved a moment after the last one, so
+    /// a machine's numbers stick even when the app is left from deep inside (another tab,
+    /// a workout, the app closed), not only when this page is closed.
+    var edits: Binding<Gym> {
+        Binding(get: { gym }, set: { new in
+            gym = new
+            saving?.cancel()
+            let model = model
+            saving = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(600))
+                if !Task.isCancelled { Self.saveIfChanged(new, model: model) }
+            }
+        })
+    }
+
+    /// Only an edit makes it the user's: looking at it doesn't. The saved copy's own stamp
+    /// (who and when) doesn't count as a difference.
+    static func saveIfChanged(_ g: Gym, model: AppModel) {
+        if let saved = model.gyms.first(where: { $0.id == g.id }) {
+            var mine = g
+            mine.updatedAt = saved.updatedAt; mine.updatedBy = saved.updatedBy
+            if mine == saved { return }
+        }
+        model.save(gym: g)
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -126,9 +153,9 @@ struct GymEditor: View {
                     if let saved = model.gyms.first(where: { $0.id == gym.id }) { gym = saved }
                 }
                 CardGroup {
-                    LabeledField(label: "Name") { TextField("Name", text: $gym.name) }
+                    LabeledField(label: "Name") { TextField("Name", text: edits.name) }
                     LabeledField(label: "Notes") {
-                        TextField("e.g. racks busy 5–6pm", text: Binding(get: { gym.notes ?? "" }, set: { gym.notes = $0.isEmpty ? nil : $0 }), axis: .vertical)
+                        TextField("e.g. racks busy 5–6pm", text: Binding(get: { gym.notes ?? "" }, set: { edits.wrappedValue.notes = $0.isEmpty ? nil : $0 }), axis: .vertical)
                     }
                 }
 
@@ -163,12 +190,11 @@ struct GymEditor: View {
         .screenBackground()
         .navigationTitle(gym.name)
         .navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(item: $open) { area in GymAreaView(area: area, gym: $gym) }
+        .navigationDestination(item: $open) { area in GymAreaView(area: area, gym: edits) }
         .task { // simulator screenshots
             if let a = DebugFlags.string("OpenWeightsGymArea").flatMap(GymArea.init(rawValue:)) { open = a }
         }
-        // Only an edit makes it the user's: looking at it doesn't.
-        .onDisappear { if model.gyms.first(where: { $0.id == gym.id }) != gym { model.save(gym: gym) } }
+        .onDisappear { saving?.cancel(); Self.saveIfChanged(gym, model: model) }
     }
 }
 
@@ -509,14 +535,72 @@ struct NumberChips: View {
             }
             HStack(spacing: 10) {
                 NumberWell(unit: unit, value: $adding, height: 48).frame(width: 130)
-                Button {
-                    if let a = adding, a > 0, !values.contains(a) { values.append(a); values.sort() }
-                    adding = nil
-                } label: {
+                Button(action: add) {
                     Text(addLabel)
                 }
                 .buttonStyle(SmallButtonStyle(accent: true))
                 .disabled((adding ?? 0) <= 0)
+            }
+        }
+    }
+
+    /// One write: two in a row would read the list back from a binding that may not have
+    /// caught up, and drop the new number.
+    func add() {
+        if let a = adding, a > 0, !values.contains(a) { values = (values + [a]).sorted() }
+        adding = nil
+    }
+}
+
+/// Every weight of a run as a tile, solid when it's there, struck through when it's
+/// missing; tap one to switch it. Below, a count and a field to add one off the run.
+/// The dumbbell rack and a machine's stack.
+struct WeightGrid: View {
+    let unit: String
+    /// The run and anything added to it, lightest first.
+    let shown: [Double]
+    let have: Set<Double>
+    /// "On the rack", "On the stack".
+    let place: String
+    /// "+ Pair", "+ Weight".
+    let addLabel: String
+    /// "12 pairs, no 45s".
+    let words: String
+    /// "pair", "weight": for VoiceOver.
+    let noun: String
+    let toggle: (Double) -> Void
+    let add: (Double) -> Void
+    @State private var extra: Double?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+                ForEach(shown, id: \.self) { w in
+                    let on = have.contains(w)
+                    Button { toggle(w) } label: {
+                        Text(TrainingMath.number(w)).font(.stamped(17)).strikethrough(!on)
+                            .frame(maxWidth: .infinity, minHeight: 52)
+                            .foregroundStyle(on ? Palette.onIron : Palette.secondary)
+                            .background(on ? Palette.iron : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay { if !on { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.stroke, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])) } }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(TrainingMath.number(w)) \(unit) \(noun)")
+                    .accessibilityValue(on ? place : "Missing")
+                }
+            }
+            HStack(spacing: 10) {
+                Text(words).font(.subheadline).foregroundStyle(Palette.secondary)
+                Spacer()
+                NumberWell(unit: unit, value: $extra, height: 44).frame(width: 110)
+                Button {
+                    if let e = extra, e > 0 { add(e) }
+                    extra = nil
+                } label: {
+                    Text(addLabel)
+                }
+                .buttonStyle(SmallButtonStyle(accent: true))
+                .disabled((extra ?? 0) <= 0)
             }
         }
     }
@@ -534,7 +618,6 @@ extension Binding where Value == Gym {
 struct DumbbellsEditor: View {
     @Environment(AppModel.self) private var model
     @Binding var gym: Gym
-    @State private var extra: Double?
 
     var body: some View {
         let unit = model.units.load.rawValue
@@ -552,34 +635,11 @@ struct DumbbellsEditor: View {
                     GroupHeading("On the rack", inset: false)
                     Text("Tap a pair that’s missing.").font(.subheadline).foregroundStyle(Palette.secondary)
                     let have = Set(available)
-                    let shown = Array(Set(full).union(have)).sorted()
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
-                        ForEach(shown, id: \.self) { w in
-                            let on = have.contains(w)
-                            Button { toggle(w) } label: {
-                                Text(TrainingMath.number(w)).font(.stamped(17)).strikethrough(!on)
-                                    .frame(maxWidth: .infinity, minHeight: 52)
-                                    .foregroundStyle(on ? Palette.onIron : Palette.secondary)
-                                    .background(on ? Palette.iron : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                    .overlay { if !on { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.stroke, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])) } }
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("\(TrainingMath.number(w)) \(unit) pair")
-                            .accessibilityValue(on ? "On the rack" : "Missing")
-                        }
-                    }
-                    HStack(spacing: 10) {
-                        Text(pairsWords(have: have)).font(.subheadline).foregroundStyle(Palette.secondary)
-                        Spacer()
-                        NumberWell(unit: unit, value: $extra, height: 44).frame(width: 110)
-                        Button {
-                            if let e = extra, e > 0 { var l = available; if !l.contains(e) { l.append(e) }; store(l) }
-                            extra = nil
-                        } label: {
-                            Text("+ Pair")
-                        }
-                        .buttonStyle(SmallButtonStyle(accent: true))
-                        .disabled((extra ?? 0) <= 0)
+                    WeightGrid(unit: unit, shown: Array(Set(full).union(have)).sorted(), have: have, place: "On the rack",
+                               addLabel: "+ Pair", words: pairsWords(have: have), noun: "pair", toggle: toggle) { e in
+                        var l = available
+                        if !l.contains(e) { l.append(e) }
+                        store(l)
                     }
                 }
             }
@@ -769,7 +829,8 @@ struct MachinesEditor: View {
 }
 
 enum MachineSummary {
-    /// "5 kg steps", "Uneven", "Plates", "Bar 15 lb"; dimmed when it's still the gym's step.
+    /// "5 kg steps", "From 15, 10 lb steps", "15–105 lb", "Plates", "Bar 15 lb"; dimmed when
+    /// it's still the gym's step.
     static func detail(_ id: String, gym: Gym, unit: String) -> (text: String, isDefault: Bool) {
         let w = gym.weights
         if id == "smith_machine" {
@@ -781,9 +842,16 @@ enum MachineSummary {
         }
         if m.all.count > 1 { return ("\(m.all.count) here", false) }
         if m.plates ?? (id == "leg_press") { return ("Plates", false) }
-        if m.values != nil { return ("Uneven", false) }
         let u = m.unit ?? unit
-        return ("\(TrainingMath.number(m.step ?? w?.machine_step ?? (u == "kg" ? 5 : 10))) \(u) steps", false)
+        let step = m.step ?? (u == unit ? w?.machine_step : nil) ?? (u == "kg" ? 5 : 10)
+        let n = { (x: Double) in TrainingMath.number(x) }
+        // The weights it was given: "15–105 lb" with a heaviest or a list, else where it starts.
+        if m.values != nil || m.max != nil {
+            let pins = m.pins(defaultStep: step)
+            return ("\(n(pins.first ?? 0))–\(n(pins.last ?? 0)) \(u)", false)
+        }
+        if let lo = m.min, lo != step { return ("From \(n(lo)), \(n(step)) \(u) steps", false) }
+        return ("\(n(step)) \(u) steps", false)
     }
 }
 
@@ -793,7 +861,6 @@ struct MachineEditor: View {
     @Environment(\.dismiss) private var dismiss
     let id: String
     @Binding var gym: Gym
-    @State private var adding: Double?
     /// Which of the gym's machines of this kind is open (0 is the first).
     @State private var index = 0
     @State private var guess: MachineHistory.Guess?
@@ -939,6 +1006,10 @@ struct MachineEditor: View {
         .task {
             let (db, units, gymId, machine) = (model.db, model.units, gym.id, id)
             guess = await Task.detached { MachineHistory.guess(kg: (try? MachineHistory.loads(db, machine: machine, gymId: gymId)) ?? [], units: units) }.value
+            if DebugFlags.bool("OpenWeightsGymUneven") { // simulator screenshots: the owner's pec deck, 17.5 added, 45 off
+                let step = gym.weights?.machine_step ?? (model.units.load == .kg ? 5 : 10)
+                m.wrappedValue = MachineWeights(min: 15, step: 10, max: 105).togglingPin(17.5, defaultStep: step).togglingPin(45, defaultStep: step)
+            }
             if DebugFlags.bool("OpenWeightsGymAnother"), count == 1 { // simulator screenshots
                 var b = base.wrappedValue
                 b.others = [MachineWeights(unit: "kg", min: 5, step: 5, max: 100, name: "By the window")]
@@ -962,43 +1033,48 @@ struct MachineEditor: View {
         }
     }
 
+    /// What's on the stack: Lightest, Step and Heaviest make an even run, every weight of it
+    /// shown below; tap one the stack doesn't have, or add one off the run (17.5 on a stack
+    /// of 10s). Reads and writes the live machine, never a copy from this pass of the body.
     @ViewBuilder func stackSettings(unit: String, userUnit: String, fallback: Double) -> some View {
         let w = m.wrappedValue
+        let run = w.evenRun(defaultStep: fallback)
+        let pins = w.pins(defaultStep: fallback)
+        let have = Set(pins)
         ChoiceRow(label: "Stack marked in", options: [("lb", "lb"), ("kg", "kg")], selection: Binding(
             get: { unit }, set: { m.wrappedValue.unit = $0 == userUnit ? nil : $0 }))
-        ChoiceRow(label: "Plates on the stack", options: [("Even steps", false), ("Uneven", true)], selection: Binding(
-            get: { w.values != nil },
-            set: { uneven in
-                if uneven { m.wrappedValue.values = w.pins(defaultStep: w.step ?? fallback).prefix(12).map { $0 } }
-                else { m.wrappedValue.values = nil }
-            }))
-        if w.values != nil {
-            VStack(alignment: .leading, spacing: 8) {
-                GroupHeading("Stack, lightest first (\(unit))", inset: false)
-                NumberChips(unit: unit, values: Binding(get: { w.values ?? [] }, set: { m.wrappedValue.values = $0 }), addLabel: "+ Number")
-            }
-        } else {
-            HStack(spacing: 10) {
-                LabeledWell(label: "Lightest", unit: unit, value: Binding(get: { w.min ?? w.step ?? fallback },
-                                                                         set: { m.wrappedValue.min = $0.flatMap { $0 > 0 ? $0 : nil } }))
-                LabeledWell(label: "Step", unit: unit, value: Binding(get: { w.step ?? fallback },
-                                                                     set: { m.wrappedValue.step = $0.flatMap { $0 > 0 ? $0 : nil } }))
-                LabeledWell(label: "Heaviest", unit: unit, value: Binding(get: { w.max }, set: { m.wrappedValue.max = $0.flatMap { $0 > 0 ? $0 : nil } }))
-            }
+        HStack(spacing: 10) {
+            LabeledWell(label: "Lightest", unit: unit, value: runWell(\.min, run.min, fallback: fallback))
+            LabeledWell(label: "Step", unit: unit, value: runWell(\.step, run.step, fallback: fallback))
+            LabeledWell(label: "Heaviest", unit: unit, value: runWell(\.max, run.max, fallback: fallback))
         }
-        // Add-ons smaller than the smallest jump between pins.
-        let pins = w.pins(defaultStep: w.step ?? fallback)
-        let gap = zip(pins, pins.dropFirst()).map { $1 - $0 }.min() ?? (w.step ?? fallback)
-        let options = (unit == "kg" ? [1.25, 2.5, 5] : [2.5, 5, 10]).filter { $0 < gap - 0.001 }
+        VStack(alignment: .leading, spacing: 8) {
+            GroupHeading("On the stack", inset: false)
+            Text("Tap a weight that’s missing.").font(.subheadline).foregroundStyle(Palette.secondary)
+            let ladder = w.ladder(defaultStep: fallback)
+            let missing = ladder.filter { !have.contains($0) }
+            let words = "\(pins.count) \(pins.count == 1 ? "weight" : "weights")"
+                + (missing.isEmpty ? "" : ", no " + missing.map { TrainingMath.number($0) }.joined(separator: ", "))
+            WeightGrid(unit: unit, shown: Array(Set(ladder).union(have)).sorted(), have: have, place: "On the stack",
+                       addLabel: "+ Weight", words: words, noun: "weight",
+                       toggle: { m.wrappedValue = m.wrappedValue.togglingPin($0, defaultStep: fallback) },
+                       add: { e in
+                           let now = m.wrappedValue
+                           m.wrappedValue = now.settingPins(now.pins(defaultStep: fallback) + [e], defaultStep: fallback)
+                       })
+        }
+        // Add-ons smaller than the smallest jump between pins, and any already set.
+        let gap = zip(pins, pins.dropFirst()).map { $1 - $0 }.min() ?? run.step
+        let options = Array(Set((unit == "kg" ? [1.25, 2.5, 5] : [2.5, 5, 10]).filter { $0 < gap - 0.001 } + (w.addons ?? []))).sorted()
         if !options.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 GroupHeading("Add-on weights, \(unit)", inset: false)
                 HStack(spacing: 8) {
                     ForEach(options, id: \.self) { a in
                         Toggle(TrainingMath.number(a), isOn: Binding(
-                            get: { (w.addons ?? []).contains(a) },
+                            get: { (m.wrappedValue.addons ?? []).contains(a) },
                             set: { on in
-                                var l = (w.addons ?? []).filter { $0 != a }
+                                var l = (m.wrappedValue.addons ?? []).filter { $0 != a }
                                 if on { l.append(a) }
                                 m.wrappedValue.addons = l.isEmpty ? nil : l.sorted()
                             }))
@@ -1007,6 +1083,13 @@ struct MachineEditor: View {
                 }
             }
         }
+    }
+
+    /// Lightest, Step or Heaviest: shows the run's number, set or not; typing one makes a
+    /// new even run and keeps the weights added off it.
+    func runWell(_ key: WritableKeyPath<MachineWeights, Double?>, _ shown: Double, fallback: Double) -> Binding<Double?> {
+        Binding(get: { shown },
+                set: { m.wrappedValue = m.wrappedValue.settingRun(key, to: $0, defaultStep: fallback) })
     }
 
     @ViewBuilder func plateSettings(userUnit: String, unit: String) -> some View {

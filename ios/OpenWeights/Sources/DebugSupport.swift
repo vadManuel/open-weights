@@ -33,6 +33,7 @@ import GRDB
 ///   -OpenWeightsPreview YES         open the next session's preview on Today
 ///   -OpenWeightsOpenMuscle YES      Progress opens on Legs
 ///   -OpenWeightsOpenGym YES         on Gyms, open the first gym
+///   -OpenWeightsGymUneven YES       the open machine (-OpenWeightsGymMachine) gets an uneven stack: 15–105 by 10, 17.5 added, 45 off
 ///   -OpenWeightsLeaveOut YES        on a lift's detail, leave its second-latest workout out
 ///   -OpenWeightsCelebrate big       the after-Save celebration (big, light, single, bests, many, rankup, quiet, history, kcal)
 ///   -OpenWeightsLongHistory YES     Apple Health runs every 3 days back to Sep 2012 (long History, chart axes)

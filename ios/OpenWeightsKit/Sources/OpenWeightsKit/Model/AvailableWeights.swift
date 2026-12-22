@@ -133,4 +133,82 @@ public struct MachineWeights: Codable, Sendable, Equatable, Hashable {
         for p in pins(defaultStep: defaultStep) { for e in extra { out.insert(((p + e) * 1000).rounded() / 1000) } }
         return out.sorted()
     }
+
+    // MARK: The gym editor's stack: Lightest, Step and Heaviest make an even run of pins;
+    // pins taken off it or added to it (17.5 on a 10s stack) make the stack uneven.
+
+    /// Lightest, step and heaviest: the ones set, else read off the pins (the lightest,
+    /// the most common gap, the heaviest), else the defaults an even stack uses.
+    public func evenRun(defaultStep: Double) -> (min: Double, step: Double, max: Double) {
+        let fallback = (step ?? defaultStep) > 0 ? (step ?? defaultStep) : defaultStep
+        if let v = values.map(Self.clean), let first = v.first, let last = v.last {
+            let gaps = zip(v, v.dropFirst()).map { Self.r3($1 - $0) }
+            let counts = Dictionary(grouping: gaps, by: { $0 }).mapValues(\.count)
+            let common = counts.max { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }?.key
+            let s = (step ?? 0) > 0 ? step! : (common ?? fallback)
+            let lo = min ?? first
+            return (lo, s, Swift.max(lo, max ?? last))
+        }
+        let lo = min ?? fallback
+        return (lo, fallback, Swift.max(lo, max ?? lo + fallback * 19))
+    }
+
+    /// The even run's pins, lightest first, whatever's been taken off or added.
+    public func ladder(defaultStep: Double) -> [Double] {
+        let r = evenRun(defaultStep: defaultStep)
+        return stride(from: r.min, through: r.max + r.step / 1000, by: r.step).map(Self.r3)
+    }
+
+    /// The stack with exactly these pins. An even run is kept as min/step/max (only the
+    /// numbers it needs); anything else as the list, with min/step/max left as they were so
+    /// the editor's Lightest, Step and Heaviest don't jump. A stack keeps at least one pin.
+    public func settingPins(_ list: [Double], defaultStep: Double) -> MachineWeights {
+        let pins = Self.clean(list)
+        guard let lo = pins.first, let hi = pins.last else { return self }
+        var even = self
+        even.values = nil
+        if even.pins(defaultStep: defaultStep) == pins { return even }
+        // Read as a run: the lightest, the most common gap, the heaviest.
+        var probe = MachineWeights(values: pins)
+        let s = probe.evenRun(defaultStep: defaultStep).step
+        probe = MachineWeights(min: lo, step: s, max: hi)
+        if probe.pins(defaultStep: defaultStep) == pins {
+            let st = step == nil && Self.r3(s) == Self.r3(defaultStep) ? nil : s
+            even.step = st
+            even.min = min == nil && Self.r3(lo) == Self.r3(st ?? defaultStep) ? nil : lo
+            even.max = max == nil && Self.r3(hi) == Self.r3(lo + s * 19) ? nil : hi
+            return even
+        }
+        var out = self
+        out.values = pins
+        return out
+    }
+
+    /// A pin tapped in the editor: one on the stack comes off, one that's off goes back.
+    public func togglingPin(_ pin: Double, defaultStep: Double) -> MachineWeights {
+        let p = Self.r3(pin)
+        var list = pins(defaultStep: defaultStep).map(Self.r3)
+        if list.contains(p) { list.removeAll { $0 == p } } else { list.append(p) }
+        return settingPins(list, defaultStep: defaultStep)
+    }
+
+    /// Lightest, Step or Heaviest typed in the editor: a new even run. Pins added off the
+    /// old run stay; pins taken off it come back.
+    public func settingRun(_ key: WritableKeyPath<MachineWeights, Double?>, to value: Double?, defaultStep: Double) -> MachineWeights {
+        let run = evenRun(defaultStep: defaultStep)
+        let old = Set(ladder(defaultStep: defaultStep))
+        let extras = (values ?? []).map(Self.r3).filter { !old.contains($0) }
+        var out = self
+        // A list read off the pins: keep the run it was read as.
+        if values != nil { out.min = min ?? run.min; out.step = step ?? run.step; out.max = max ?? run.max }
+        out[keyPath: key] = value.flatMap { $0 > 0 ? $0 : nil }
+        out.values = nil
+        guard !extras.isEmpty else { return out }
+        out.values = Self.clean(out.pins(defaultStep: defaultStep) + extras)
+        return out
+    }
+
+    static func r3(_ x: Double) -> Double { (x * 1000).rounded() / 1000 }
+    /// Positive, rounded, each once, lightest first.
+    static func clean(_ list: [Double]) -> [Double] { Array(Set(list.filter { $0 > 0 }.map(r3))).sorted() }
 }
