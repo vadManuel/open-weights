@@ -116,6 +116,8 @@ extension AppModel {
             }
         }
         if defaults.bool(forKey: "OpenWeightsSwap"), activeWorkout != nil { showingList = true }
+        // -OpenWeightsEditLatest YES: the newest saved workout opened to change it (#44).
+        if defaults.bool(forKey: "OpenWeightsEditLatest"), activeWorkout == nil, let s = history.first { editWorkout(s) }
         // -OpenWeightsHealthDemo connected|first: Apple Health connected, with a run and body values
         // read (the simulator can't tap iOS's permission sheet). "first" also shows the first-read sheet.
         if let mode = defaults.string(forKey: "OpenWeightsHealthDemo"), onboarded { seedHealthDemo(first: mode == "first") }

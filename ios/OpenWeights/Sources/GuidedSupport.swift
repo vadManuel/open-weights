@@ -567,6 +567,7 @@ struct WorkoutAccessory: View {
     }
 
     func subtitle(_ w: WorkoutDraft) -> String? {
+        if w.editing != nil { return "Editing, not saved yet" }
         guard let g = w.guide else { return "\(w.doneSetCount) of \(w.plannedSetCount) sets" }
         switch g.phase {
         case .rest: return w.nextLine(units: .metric).map { "Next: \($0)" }

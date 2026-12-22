@@ -33,6 +33,10 @@ final class AppModel {
     /// Logged workouts that stand for a program session, by id → the day it was planned (a
     /// late one shows on its planned day in the week views).
     private(set) var programWorkouts: [String: String] = [:]
+    /// A saved workout as it was when opened for changes (#44).
+    var editingStart: WorkoutDraft?
+    /// Goes up when a saved workout changes in the app, so its page reads it again.
+    private(set) var workoutRevision = 0
     /// Sessions of open plans already logged, as "plan:ref": they leave Today and Plan.
     private(set) var planSessionsDone: Set<String> = []
     private(set) var incomingPrograms: [PlanRecord] = []
@@ -436,6 +440,7 @@ final class AppModel {
 
     /// After a set is ticked: the right rest for its place in a superset/circuit, or none.
     func setDone(item: Int, set: Int) {
+        guard activeWorkout?.editing == nil else { return } // changing a saved workout: no rest
         if let seconds = activeWorkout?.restAfter(item: item, set: set), seconds > 0 { startRest(seconds: seconds) }
         else { endRest() }
     }
@@ -513,6 +518,56 @@ final class AppModel {
         }
     }
 
+    // MARK: Changing a saved workout (#44)
+
+    /// Opens a saved workout in the workout list to change any part of it. Not while a
+    /// workout is running: the list holds one at a time.
+    func editWorkout(_ session: WorkoutSession) {
+        guard activeWorkout == nil else {
+            message = "Finish or discard the workout in progress first"
+            return
+        }
+        do {
+            guard let draft = try workouts.editDraft(session.id) else { return }
+            editingStart = draft
+            showingList = true
+            activeWorkout = draft
+            workoutOpen = true
+        } catch {
+            message = "Couldn't open it: \(error.localizedDescription)"
+        }
+    }
+
+    /// The workout as it was opened for changes: Cancel asks first only if something changed.
+    var editChanged: Bool { activeWorkout != nil && activeWorkout != editingStart }
+
+    /// Saves the changes in place of the saved workout; the earlier version goes to Recently
+    /// deleted, and Undo puts it back.
+    func saveEditedWorkout() {
+        guard let w = activeWorkout, let e = w.editing else { return }
+        do {
+            try workouts.saveEdit(w)
+            workoutOpen = false
+            activeWorkout = nil
+            editingStart = nil
+            reload()
+            workoutRevision += 1
+            message = "Changes saved"
+            undo = { [weak self] in self?.restoreWorkout(e.session.id) }
+            Task { await syncNow() } // the assistant's copy follows
+            Task { await saveWorkoutsToHealth() }
+            Task { await backup.backUp(db) }
+        } catch {
+            message = "Couldn't save the changes: \(error.localizedDescription)"
+        }
+    }
+
+    func cancelEdit() {
+        workoutOpen = false
+        activeWorkout = nil
+        editingStart = nil
+    }
+
     func discardWorkout() {
         cancelUnsavedReminder()
         endRest()
@@ -535,7 +590,7 @@ final class AppModel {
         if let w = activeWorkout { try? db.setSetting(.activeWorkout, w) }
         else { try? db.writer.write { try $0.execute(sql: "DELETE FROM setting WHERE key = 'active_workout'") } }
         // Starting or ending a workout changes what the widgets show.
-        if (activeWorkout?.name) != WidgetSummary.load()?.inProgress { publishWidgets() }
+        if (activeWorkout?.editing == nil ? activeWorkout?.name : nil) != WidgetSummary.load()?.inProgress { publishWidgets() }
     }
 
     // MARK: Delete and restore
@@ -578,6 +633,7 @@ final class AppModel {
         do {
             try db.writer.write { try WorkoutTrash.restore(sessionId, by: "user", $0, now: .now) }
             reload()
+            workoutRevision += 1
             message = "Restored"
             Task { await syncNow() }
             Task { await saveWorkoutsToHealth() }

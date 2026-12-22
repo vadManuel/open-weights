@@ -184,6 +184,8 @@ public struct WorkoutDraft: Codable, Sendable, Equatable {
     public var restEndsAt: Date?
     /// Where guided mode is, if it has been started (see Guided.swift).
     public var guide: GuideState?
+    /// Set when a saved workout is reopened to change it (#44); nil while logging.
+    public var editing: Editing?
 
     public init(planId: String?, name: String, gymId: String?, startedAt: Date, intent: String?, items: [Item], cardio: [CardioItem] = []) {
         self.planId = planId; self.name = name; self.gymId = gymId; self.startedAt = startedAt; self.intent = intent
@@ -768,6 +770,35 @@ public struct Workouts: Sendable {
                      assisted: assisted ? true : nil, stretch: stretch ? true : nil)
     }
 
+    /// The done sets and cardio of a draft, as a session's rows. `keep`: an edited workout's
+    /// cardio as it was, for what the list doesn't show (max heart rate, zones, power).
+    static func insertLogs(_ draft: WorkoutDraft, sessionId: String, completedAt endedAt: Date, units: Units, keep: [CardioLog] = [], _ db: Database) throws {
+        var position = 0
+        for item in draft.items where item.sets.contains(where: \.done) {
+            let e = SessionExercise(sessionId: sessionId, position: position, exerciseId: item.exerciseId, substitutedFor: item.substitutedFor)
+            try e.insert(db)
+            position += 1
+            for (j, s) in item.sets.filter(\.done).enumerated() {
+                // A hold logs seconds, a rep set logs reps: never both (the other mode's value is only kept for switching back).
+                let m = item.measure(of: s)
+                try SetLog(sessionExerciseId: e.id, position: j, isWarmup: item.phase == "warmup",
+                           loadKg: s.load.map { units.kg(fromLoad: $0) }, reps: m.isTimed ? nil : s.reps,
+                           timeS: m.isTimed || m == .loadDistance ? s.timeS : nil, distanceM: s.distanceM, rpe: s.rpe, completedAt: endedAt).insert(db)
+            }
+        }
+        for (k, c) in draft.cardio.filter(\.done).enumerated() {
+            let meters = CardioUnits.unit(c.modality, units).flatMap { u in c.distance.map { $0 * u.meters } }
+            var log = CardioLog(sessionId: sessionId, position: k, modality: c.modality, indoor: c.indoor,
+                                durationS: Int(((c.minutes ?? 0) * 60).rounded()), distanceM: meters, avgHr: c.avgHr,
+                                inclinePct: c.loggedIncline, rpe: c.rpe, intervals: c.plan,
+                                resistance: c.loggedResistance, climbs: c.loggedClimbs)
+            if let was = keep.first(where: { $0.position == k && $0.modality == c.modality }) {
+                log.maxHr = was.maxHr; log.zoneMinutes = was.zoneMinutes; log.elevationGainM = was.elevationGainM; log.avgPowerW = was.avgPowerW
+            }
+            try log.insert(db)
+        }
+    }
+
     /// Saves completed sets and cardio as a session and updates the plan it came from.
     @discardableResult
     public func finish(_ draft: WorkoutDraft, sessionRpe: Double?, notes: String? = nil, endedAt: Date = .now) throws -> String {
@@ -778,26 +809,7 @@ public struct Workouts: Sendable {
                                          name: draft.name, gymId: draft.gymId, planId: draft.planId, sessionRpe: sessionRpe, notes: notes,
                                          pausedS: draft.pausedSeconds(at: endedAt).map { Int($0.rounded()) })
             try session.insert(db)
-            var position = 0
-            for item in draft.items where item.sets.contains(where: \.done) {
-                let e = SessionExercise(sessionId: session.id, position: position, exerciseId: item.exerciseId, substitutedFor: item.substitutedFor)
-                try e.insert(db)
-                position += 1
-                for (j, s) in item.sets.filter(\.done).enumerated() {
-                    // A hold logs seconds, a rep set logs reps: never both (the other mode's value is only kept for switching back).
-                    let m = item.measure(of: s)
-                    try SetLog(sessionExerciseId: e.id, position: j, isWarmup: item.phase == "warmup",
-                               loadKg: s.load.map { units.kg(fromLoad: $0) }, reps: m.isTimed ? nil : s.reps,
-                               timeS: m.isTimed || m == .loadDistance ? s.timeS : nil, distanceM: s.distanceM, rpe: s.rpe, completedAt: endedAt).insert(db)
-                }
-            }
-            for (k, c) in draft.cardio.filter(\.done).enumerated() {
-                let meters = CardioUnits.unit(c.modality, units).flatMap { u in c.distance.map { $0 * u.meters } }
-                try CardioLog(sessionId: session.id, position: k, modality: c.modality, indoor: c.indoor,
-                              durationS: Int(((c.minutes ?? 0) * 60).rounded()), distanceM: meters, avgHr: c.avgHr,
-                              inclinePct: c.loggedIncline, rpe: c.rpe, intervals: c.plan,
-                              resistance: c.loggedResistance, climbs: c.loggedClimbs).insert(db)
-            }
+            try Self.insertLogs(draft, sessionId: session.id, completedAt: endedAt, units: units, db)
             let recordId = draft.planId.map { String($0.split(separator: ":", maxSplits: 1).first ?? "") }
             if let recordId, var program = try PlanRecord.fetchOne(db, key: recordId), program.kind == "program" {
                 try Self.recordCardioProgress(draft, in: &program, db)

@@ -232,10 +232,17 @@ extension WorkoutSession {
 struct SessionDetail: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    let session: WorkoutSession
+    /// The workout as opened; after a change (#44) it's read again (`fresh`).
+    let opened: WorkoutSession
+    @State private var fresh: WorkoutSession?
+    var session: WorkoutSession { fresh ?? opened }
     let gymName: String?
     /// A workout from Recently deleted, shown read-only from its stored copy.
     var stored: StoredWorkout? = nil
+
+    init(session: WorkoutSession, gymName: String?, stored: StoredWorkout? = nil) {
+        opened = session; self.gymName = gymName; self.stored = stored
+    }
     var preview: Bool { stored != nil }
     struct ExerciseRow {
         var id: String
@@ -259,7 +266,8 @@ struct SessionDetail: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                let when = [model.calendar.date(session.localDate)?.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()), gymName]
+                let when = [model.calendar.date(session.localDate)?.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()),
+                            model.gyms.first { $0.id == session.gymId }?.name ?? gymName]
                     .compactMap { $0 }.joined(separator: ", ")
                 HStack(spacing: 8) {
                     if !preview { DoneMark(size: 26) }
@@ -340,7 +348,19 @@ struct SessionDetail: View {
             }
         }
         .sheet(isPresented: $explaining) { CaloriesExplainer() }
-        .task {
+        .toolbar {
+            if !preview {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Edit") { model.editWorkout(session) }
+                        .accessibilityHint("Change any part of this workout")
+                }
+            }
+        }
+        .task(id: model.workoutRevision) {
+            if !preview, model.workoutRevision > 0 {
+                fresh = try? model.db.writer.read { try WorkoutSession.fetchOne($0, key: opened.id) }
+                effort = nil
+            }
             if !preview {
                 calories = try? model.db.writer.read { try Calories.estimate(sessionId: session.id, $0) }
                 missing = calories == nil ? ((try? model.db.writer.read { try Calories.missing($0, on: session.localDate) }) ?? []) : []
@@ -374,7 +394,7 @@ struct SessionDetail: View {
                 }
             }) ?? []
         }
-        .task { if !preview { standing = await model.loadStanding() } }
+        .task(id: model.workoutRevision) { if !preview { standing = await model.loadStanding() } }
     }
 
     /// The best this workout set on a lift (one per lift).

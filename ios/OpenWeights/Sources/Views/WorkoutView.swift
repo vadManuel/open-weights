@@ -11,11 +11,12 @@ struct WorkoutView: View {
     @State private var adding = false
     #endif
     @State private var confirmDiscard = false
+    @State private var confirmCancelEdit = false
 
     var body: some View {
         NavigationStack {
             if let workout = model.activeWorkout {
-                if !model.showingList && !workout.guideSteps.isEmpty {
+                if !model.showingList && !workout.guideSteps.isEmpty && workout.editing == nil {
                     GuidedView { finishing = true }
                         .toolbar(.hidden, for: .navigationBar)
                         .sheet(isPresented: $finishing) { FinishSheet(workout: workout) }
@@ -37,6 +38,7 @@ struct WorkoutView: View {
                 ScrollView {
                     // Lazy: only the cards on screen are built and kept up to date.
                     LazyVStack(alignment: .leading, spacing: 14) {
+                        if workout.editing != nil { EditHeader(workout: workout) }
                         if let intent = workout.intent {
                             Text(intent).font(.subheadline).foregroundStyle(Palette.secondary).padding(.horizontal, 4)
                         }
@@ -75,9 +77,13 @@ struct WorkoutView: View {
                 .scrollDismissesKeyboard(.interactively)
                 .setSwipeContainer()
                 .screenBackground()
-                .safeAreaBar(edge: .top, spacing: 0) { ProgressHeader(done: workout.doneSetCount, total: workout.plannedSetCount) }
+                .safeAreaBar(edge: .top, spacing: 0) {
+                    if workout.editing == nil { ProgressHeader(done: workout.doneSetCount, total: workout.plannedSetCount) }
+                }
                 .safeAreaInset(edge: .bottom) {
-                    if let ends = workout.restEndsAt {
+                    if workout.editing != nil {
+                        EmptyView()
+                    } else if let ends = workout.restEndsAt {
                         // Tapping the clock (not ±15 or Skip) goes back to guided mode, the rest still running.
                         RestTimerBar(endsAt: ends, next: current.flatMap { workout.describe($0) },
                                      toGuided: workout.guideSteps.isEmpty ? nil : { model.enterGuide() })
@@ -93,9 +99,27 @@ struct WorkoutView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .principal) { WorkoutTitle(workout: workout) }
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button { model.workoutOpen = false } label: { Image(systemName: "chevron.down") }
-                            .accessibilityLabel("Minimize workout")
+                    if workout.editing != nil {
+                        // Changing a saved workout (#44): Cancel and Save, nothing running.
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(role: .close) { if model.editChanged { confirmCancelEdit = true } else { model.cancelEdit() } }
+                                .accessibilityLabel("Cancel changes")
+                        }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button { model.saveEditedWorkout() } label: { Text("Save").fontWeight(.bold).foregroundStyle(Palette.onAccent) }
+                                .buttonStyle(.glassProminent).tint(Palette.accent)
+                                .disabled(workout.doneCount == 0 || !model.editChanged)
+                                .accessibilityLabel("Save changes")
+                        }
+                    } else {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button { model.workoutOpen = false } label: { Image(systemName: "chevron.down") }
+                                .accessibilityLabel("Minimize workout")
+                        }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button { finishing = true } label: { Text("Finish").fontWeight(.bold).foregroundStyle(Palette.onAccent) }
+                                .buttonStyle(.glassProminent).tint(Palette.accent)
+                        }
                     }
                     ToolbarItem(placement: .cancellationAction) {
                         Menu {
@@ -103,14 +127,12 @@ struct WorkoutView: View {
                             Menu {
                                 ForEach(CardioSection.modalities, id: \.self) { m in Button(CardioSection.label(m)) { model.addCardio(m) } }
                             } label: { Label("Add cardio", systemImage: "figure.run") }
-                            Divider()
-                            Button(role: .destructive) { confirmDiscard = true } label: { Label("Discard workout", systemImage: "trash") }
+                            if workout.editing == nil {
+                                Divider()
+                                Button(role: .destructive) { confirmDiscard = true } label: { Label("Discard workout", systemImage: "trash") }
+                            }
                         } label: { Image(systemName: "ellipsis") }
                             .accessibilityLabel("More")
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button { finishing = true } label: { Text("Finish").fontWeight(.bold).foregroundStyle(Palette.onAccent) }
-                            .buttonStyle(.glassProminent).tint(Palette.accent)
                     }
                     ToolbarItemGroup(placement: .keyboard) {
                         Spacer()
@@ -118,6 +140,9 @@ struct WorkoutView: View {
                             .fontWeight(.semibold)
                     }
                 }
+                .confirmationDialog("Discard your changes?", isPresented: $confirmCancelEdit, titleVisibility: .visible) {
+                    Button("Discard changes", role: .destructive) { model.cancelEdit() }
+                } message: { Text("The saved workout stays as it was.") }
                 .confirmationDialog("Discard this workout?", isPresented: $confirmDiscard, titleVisibility: .visible) {
                     Button("Discard workout", role: .destructive) { model.discardWorkout() }
                 } message: { Text("Nothing from it is saved.") }
@@ -140,6 +165,9 @@ struct WorkoutTitle: View {
     var body: some View {
         VStack(spacing: 1) {
             Text(workout.name).font(.headline).foregroundStyle(Palette.text).lineLimit(1)
+            if workout.editing != nil {
+                Text("Editing").font(.caption).foregroundStyle(Palette.secondary)
+            } else {
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 HStack(spacing: 4) {
                     Image(systemName: "stopwatch").imageScale(.small)
@@ -149,8 +177,63 @@ struct WorkoutTitle: View {
                 }
                 .font(.caption).foregroundStyle(Palette.secondary)
             }
+            }
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Changing a saved workout (#44): what the list doesn't hold, on one card above it: name,
+/// day and start, length, gym, effort.
+struct EditHeader: View {
+    @Environment(AppModel.self) private var model
+    let workout: WorkoutDraft
+    @State private var changingEffort = false
+
+    var body: some View {
+        let name = Binding(get: { model.activeWorkout?.name ?? "" }, set: { model.activeWorkout?.name = $0 })
+        let start = Binding(get: { model.activeWorkout?.startedAt ?? .now }, set: { model.activeWorkout?.startedAt = $0 })
+        let minutes = Binding<Double?>(get: { (model.activeWorkout?.editing?.minutes).map(Double.init) },
+                                       set: { v in if let v, v >= 1 { model.activeWorkout?.editing?.minutes = Int(v.rounded()) } })
+        let gym = Binding(get: { model.activeWorkout?.gymId ?? "" }, set: { model.activeWorkout?.gymId = $0.isEmpty ? nil : $0 })
+        CardGroup {
+            HStack {
+                Text("Name").foregroundStyle(Palette.text)
+                TextField("Name", text: name).multilineTextAlignment(.trailing)
+                    .font(.body.weight(.semibold)).foregroundStyle(Palette.text)
+            }
+            .cardRowPadding()
+            DatePicker("Started", selection: start, in: ...Date.now, displayedComponents: [.date, .hourAndMinute])
+                .font(.body).foregroundStyle(Palette.text)
+                .cardRowPadding()
+            HStack {
+                Text("Length").foregroundStyle(Palette.text)
+                Spacer()
+                NumberWell(unit: "min", value: minutes, height: 44, decimals: false).frame(width: 110)
+            }
+            .cardRowPadding()
+            if !model.gyms.isEmpty {
+                HStack {
+                    Text("Gym").foregroundStyle(Palette.text)
+                    Spacer()
+                    Picker("Gym", selection: gym) {
+                        ForEach(model.gyms) { Text($0.name).tag($0.id) }
+                    }
+                    .labelsHidden()
+                    .tint(Palette.accentText)
+                }
+                .cardRowPadding()
+            }
+            if !workout.isStretch {
+                Button { changingEffort = true } label: {
+                    CardRow(title: "Effort", value: workout.editing?.sessionRpe.map { "\(TrainingMath.number($0))/10" } ?? "–")
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .sheet(isPresented: $changingEffort) {
+            EffortSheet(current: workout.editing?.sessionRpe) { model.activeWorkout?.editing?.sessionRpe = $0 }
+        }
     }
 }
 

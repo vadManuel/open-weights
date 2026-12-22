@@ -18,7 +18,7 @@ extension AppModel {
         }
         let target = schedule != nil ? (thisWeek.isEmpty ? nil : thisWeek.count) : schedulePrefs.target_sessions_per_week
         let streak = (try? ProgressStats(db: db).consistency(.all, today: today).streak) ?? 0
-        return WidgetSummary(next: next, inProgress: activeWorkout?.name,
+        return WidgetSummary(next: next, inProgress: activeWorkout?.editing == nil ? activeWorkout?.name : nil,
                              inProgressSince: activeWorkout?.startedAt, lastWorkoutDay: history.first?.localDate,
                              weekStart: calendar.weekStart(today), week: week, target: target, streak: streak, asOf: .now,
                              grid: widgetGrid(next: upNext?.session.name))
