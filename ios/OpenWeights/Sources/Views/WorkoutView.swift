@@ -1010,7 +1010,7 @@ struct HoldTimerSheet: View {
 
     var body: some View {
         let s = model.activeWorkout?.items[safe: item]?.sets[safe: set]
-        let target = Double(s?.targetTimeS ?? s?.timeS ?? 30)
+        let target = Double(s?.holdSeconds ?? 30)
         NavigationStack {
             VStack(spacing: 24) {
                 Text(model.activeWorkout?.items[safe: item]?.name ?? "").font(.title2.weight(.heavy)).foregroundStyle(Palette.text)

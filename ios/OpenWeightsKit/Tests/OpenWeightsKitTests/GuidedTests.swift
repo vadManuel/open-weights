@@ -167,6 +167,33 @@ struct GuidedTests {
         #expect(w.skipClock(now: at(40)) == [.getReady])
     }
 
+    @Test func anEditedHoldRunsAndLogsTheEditedTime() {
+        // Planned at 40 s, changed to 30 s in the list before starting: it carries down, and
+        // guided mode holds and logs 30 s, not the plan's 40 s.
+        var w = draft([item("plank", group: 0, sets: 2, rest: 60, measure: .time, time: 40)])
+        var edited = w.items[0].sets[0]
+        edited.timeS = 30
+        w.items[0].update(set: 0, to: edited)
+        #expect(w.items[0].sets[1].timeS == 30)
+        _ = w.startGuide(now: at(0)) // ready until 10
+        #expect(w.tick(now: at(10)) == [.go(newExercise: false)])
+        #expect(w.guide?.phase == .hold && w.guide?.endsAt == at(40))
+        _ = w.tick(now: at(40))
+        #expect(w.items[0].sets[0].done && w.items[0].sets[0].timeS == 30)
+        _ = w.tick(now: at(500)) // rest, get-ready, the second hold
+        #expect(w.items[0].sets[1].done && w.items[0].sets[1].timeS == 30)
+
+        // A one-side stretch holds each side for the edited time.
+        var s = draft([item("pigeon", group: 0, sets: 1, rest: 0, measure: .time, time: 40, perSide: true)])
+        s.items[0].stretch = true
+        s.items[0].sets[0].timeS = 30
+        _ = s.startGuide(now: at(0))
+        _ = s.skipClock(now: at(0))
+        let gap = Stretching.switchSeconds("pigeon")
+        #expect(s.guide?.endsAt == at(60 + gap))
+        #expect(s.stretchSide(now: at(0))?.of == 30)
+    }
+
     @Test func catchesUpSilentlyAfterBeingSuspended() {
         var w = draft([item("plank", group: 0, sets: 2, rest: 60, measure: .time, time: 40)])
         _ = w.startGuide(now: at(0)) // ready until 10, hold until 50, rest until 110, ready until 120, hold until 160

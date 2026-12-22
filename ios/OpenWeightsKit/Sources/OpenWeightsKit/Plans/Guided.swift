@@ -392,7 +392,7 @@ extension WorkoutDraft {
     public func stretchSide(now: Date) -> (side: StretchSide, left: Double, of: Double)? {
         guard let g = guide, g.phase == .hold, case let .set(i, j)? = guideStep, items[i].twoSides,
               let left = g.pausedLeft ?? g.endsAt.map({ max(0, $0.timeIntervalSince(now)) }) else { return nil }
-        let side = Double(items[i].sets[j].targetTimeS ?? items[i].sets[j].timeS ?? 30)
+        let side = Double(items[i].sets[j].holdSeconds)
         let gap = Stretching.switchSeconds(items[i].exerciseId)
         if left > side + gap { return (.first, left - side - gap, side) }
         if left > side { return (.switching, left - side, gap) }
@@ -428,7 +428,7 @@ extension WorkoutDraft {
             events.append(.tenLeft)
         } else if g.phase == .hold, case let .set(i, j)? = guideStep, items[i].twoSides {
             // Left, switch, right: "Switch sides" as the first side ends, pips into the second, "Go".
-            let side = items[i].sets[j].targetTimeS ?? items[i].sets[j].timeS ?? 30
+            let side = items[i].sets[j].holdSeconds
             let gap = Int(Stretching.switchSeconds(items[i].exerciseId))
             if left == side + gap { events.append(.halfway(switchSides: true)) }
             else if (side + 1...side + 3).contains(left) { events.append(.pip(left - side)) }
@@ -528,7 +528,7 @@ extension WorkoutDraft {
         case .ready:
             if case let .cardio(k) = step { return startInterval(0, of: k, at: t, from: t) }
             guard case let .set(i, j) = step else { return [] }
-            let side = Double(items[i].sets[j].targetTimeS ?? items[i].sets[j].timeS ?? 30)
+            let side = Double(items[i].sets[j].holdSeconds)
             // A one-side stretch: the left side, a switch, then the right side, as one hold.
             let seconds = items[i].twoSides ? 2 * side + Stretching.switchSeconds(items[i].exerciseId) : side
             guide?.phase = .hold
@@ -540,7 +540,7 @@ extension WorkoutDraft {
             return [.go(newExercise: false)]
         case .hold:
             guard case let .set(i, j) = step else { return [] }
-            items[i].sets[j].timeS = items[i].sets[j].targetTimeS ?? items[i].sets[j].timeS
+            items[i].sets[j].timeS = items[i].sets[j].holdSeconds
             items[i].sets[j].fillFromTarget()
             items[i].sets[j].done = true
             let lastLoggedId = id(of: step)
@@ -663,7 +663,7 @@ extension WorkoutDraft {
         switch step {
         case let .set(i, j):
             let s = items[i].sets[j]
-            if items[i].measure(of: s).isTimed, (s.targetTimeS ?? s.timeS ?? 0) > 0 {
+            if items[i].measure(of: s).isTimed, (s.timeS ?? s.targetTimeS ?? 0) > 0 {
                 let lead = items[i].phase == nil && items[i].stretch != true ? Self.getReadySeconds : Self.roundGetReadySeconds
                 guide?.phase = .ready
                 guide?.endsAt = t.addingTimeInterval(lead)
@@ -718,6 +718,10 @@ extension WorkoutDraft {
 }
 
 extension WorkoutDraft.PlannedSet {
+    /// How long a hold runs: the set's time, which starts as the plan's and is what an edit
+    /// changes (and carries down). The plan's target alone would undo the edit.
+    public var holdSeconds: Int { timeS ?? targetTimeS ?? 30 }
+
     /// Ticking a set with blank fields logs what was planned. Effort is never filled in:
     /// only the user knows it.
     public mutating func fillFromTarget() {

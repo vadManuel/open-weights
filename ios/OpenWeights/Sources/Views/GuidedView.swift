@@ -678,9 +678,9 @@ struct Steppers: View {
                         binding.wrappedValue.distanceM = max(0, (s.distanceM ?? 0) + (up ? 5 : -5))
                     }
                 } else if measure.isTimed {
-                    let t = s.targetTimeS ?? s.timeS ?? 30
+                    let t = s.holdSeconds
                     row("time", value: "Hold " + WorkoutDraft.heldWords(t)) { up in
-                        binding.wrappedValue.targetTimeS = max(5, t + (up ? 5 : -5))
+                        binding.wrappedValue.timeS = max(5, t + (up ? 5 : -5))
                     }
                 } else {
                     row("reps", value: "\(s.reps ?? 0) reps") { up in binding.wrappedValue.reps = max(0, (s.reps ?? 0) + (up ? 1 : -1)) }
@@ -1070,7 +1070,7 @@ struct ClockStepView: View {
         if let w = model.activeWorkout, let g = w.guide, let it = w.items[safe: item], let s = it.sets[safe: set] {
             let ready = g.phase == .ready
             let unit = model.units.load.rawValue
-            let seconds = s.targetTimeS ?? s.timeS ?? 30
+            let seconds = s.holdSeconds
             let switchAt = Duration.seconds((seconds + 1) / 2).formatted(.time(pattern: .minuteSecond))
             StepLayout(spacing: 0) {
                 StepStateLine(ready ? "Get ready" : it.stretch == true ? "Stretch" : "Hold")

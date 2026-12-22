@@ -232,7 +232,7 @@ extension AppModel {
         case .getReady:
             var text: String?
             if case let .set(i, j)? = w.guideStep {
-                let secs = w.items[i].sets[j].targetTimeS ?? w.items[i].sets[j].timeS ?? 30
+                let secs = w.items[i].sets[j].holdSeconds
                 text = w.items[i].twoSides
                     ? "\(w.items[i].name), \(Self.spoken(seconds: secs)) each side. Left side first. Get ready."
                     : "\(w.items[i].name), \(Self.spoken(seconds: secs)). Get ready."
