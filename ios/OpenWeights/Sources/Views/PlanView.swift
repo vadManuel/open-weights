@@ -59,11 +59,12 @@ struct PlanView: View {
 
     var isEmpty: Bool { model.activeProgram == nil && model.incomingPrograms.isEmpty && model.inbox.isEmpty }
 
-    /// Sessions from one-off plans, grouped by plan, with no day in the coming week (those
-    /// are in Up next).
+    /// Sessions from one-off plans, grouped by plan: those with no day, or a day past what
+    /// Up next reaches. A day already gone isn't here: a workout shows as skipped on its day,
+    /// and a stretch just goes (never missed).
     var newPlans: [(PlanRecord, [Startable])] {
         let last = model.calendar.adding(days: UpNext.span, to: model.today)
-        let open = model.openPlanSessions.filter { s in s.session.date.map { $0 < model.today || $0 > last } ?? true }
+        let open = model.openPlanSessions.filter { s in s.session.date.map { $0 > last } ?? true }
         return model.inbox.compactMap { plan in
             let rows = open.filter { $0.plan?.id == plan.id }
             return rows.isEmpty ? nil : (plan, rows)

@@ -47,7 +47,7 @@ struct NextUpWidgetView: View {
             HStack(spacing: 6) {
                 dayTag(next)
                 if let symbol = next.symbol {
-                    Image(systemName: symbol).font(.system(size: 13, weight: .bold)).foregroundStyle(WColor.text).accessibilityHidden(true)
+                    Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(WColor.text).accessibilityHidden(true)
                 }
             }
             Text(next.name).font(.system(size: 19, weight: .heavy).width(.expanded)).foregroundStyle(WColor.text)

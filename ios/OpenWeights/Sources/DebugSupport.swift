@@ -287,6 +287,9 @@ extension AppModel {
         reload()
     }
 
+    /// The demo plan's day from today: tomorrow, or -OpenWeightsDemoPlanDay N (-4: four days ago).
+    static var demoPlanDay: Int { UserDefaults.standard.object(forKey: "OpenWeightsDemoPlanDay") == nil ? 1 : UserDefaults.standard.integer(forKey: "OpenWeightsDemoPlanDay") }
+
     /// Today, or with -OpenWeightsDemoWeeksIn N the Monday N weeks back.
     static func demoProgramStart(today: String, calendar: LocalCalendar) -> String {
         let n = UserDefaults.standard.integer(forKey: "OpenWeightsDemoWeeksIn")
@@ -373,7 +376,7 @@ extension AppModel {
          "sessions":[{"ref":"A","name":"Upper A","date":"DATE","estimated_minutes":55,"blocks":[
            {"type":"straight","exercises":[{"exercise_id":"barbell_bench_press","name":"Bench Press","sets":[{"count":4,"reps":5,"intensity":{"load":185}}]},
              {"exercise_id":"pull_up","name":"Pull-up","sets":[{"count":3,"reps":8,"intensity":{"rpe":8}}]}]}]}]}}
-        """#.replacingOccurrences(of: "DATE", with: calendar.adding(days: 1, to: today))
+        """#.replacingOccurrences(of: "DATE", with: calendar.adding(days: Self.demoPlanDay, to: today))
         let cardioOnly = kind == "cardio"
         if kind == "cases" || kind == "tomorrow",
            let payload = try? JSONDecoder().decode(JSONValue.self, from: Data((kind == "cases" ? cases : tomorrow).utf8)) {

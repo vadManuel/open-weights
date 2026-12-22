@@ -225,7 +225,7 @@ struct DayCell: View {
     var body: some View {
         let sym = (symbol?.isEmpty ?? true) || size < 20 ? nil : symbol
         let glyph = { (name: String, color: Color) in
-            Image(systemName: name).font(.system(size: size * 0.42, weight: .bold)).foregroundStyle(color)
+            Image(systemName: name).font(.system(size: size * 0.36, weight: .bold)).foregroundStyle(color)
         }
         ZStack {
             switch state {
@@ -249,7 +249,7 @@ struct DayCell: View {
                 if let sym { glyph(sym, WColor.text).widgetAccentable() }
             case "p":
                 if bare, let s = symbol, !s.isEmpty {
-                    Image(systemName: s).font(.system(size: size * 0.7, weight: .bold)).foregroundStyle(WColor.text)
+                    Image(systemName: s).font(.system(size: size * 0.52, weight: .semibold)).foregroundStyle(WColor.text)
                 } else {
                     Circle().strokeBorder(WColor.text, lineWidth: 1.5)
                     if let sym { glyph(sym, WColor.text) }
