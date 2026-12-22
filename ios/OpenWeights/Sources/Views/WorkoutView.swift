@@ -266,11 +266,13 @@ struct ExerciseCard: View {
     var body: some View {
         if let item = model.activeWorkout?.items[safe: index] {
             let allDone = !item.sets.isEmpty && item.sets.allSatisfy(\.done)
-            if allDone && expanded != true {
-                CollapsedCard(title: item.name, summary: item.doneSummary(unit: model.units.load.rawValue)) { expanded = true }
+            // Finished exercises fold on their own; any exercise folds when its header is tapped.
+            if expanded == false || (allDone && expanded != true) {
+                CollapsedCard(title: item.name, summary: allDone ? item.doneSummary(unit: model.units.load.rawValue) : item.openSummary,
+                              done: allDone) { withAnimation(.snappy) { expanded = true } }
             } else {
                 VStack(alignment: .leading, spacing: 12) {
-                    ExerciseHeader(item: item, index: index, collapse: allDone ? { expanded = false } : nil)
+                    ExerciseHeader(item: item, index: index) { withAnimation(.snappy) { expanded = false } }
                     VStack(spacing: 6) {
                         ForEach(Array(item.sets.enumerated()), id: \.element.id) { j, _ in
                             // Assisted: the help is entered as a positive number and stored negative.
@@ -303,12 +305,14 @@ struct ExerciseHeader: View {
     @Environment(AppModel.self) private var model
     let item: WorkoutDraft.Item
     let index: Int
+    /// Folds the card: the header's title area is the button.
     var collapse: (() -> Void)?
     @State private var swapping = false
     @State private var confirmRemove = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
+            Button { collapse?() } label: {
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.name).font(.title3.bold()).foregroundStyle(Palette.text)
                 // "Last" for the mode the next open set is in (reps or holds).
@@ -327,7 +331,12 @@ struct ExerciseHeader: View {
                 }
             }
             .padding(.leading, 2)
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(collapse == nil)
+            .accessibilityHint("Folds the exercise")
             Menu {
                 if item.hasOpenSets {
                     Button { swapping = true } label: { Label("Swap exercise", systemImage: "arrow.left.arrow.right") }
@@ -360,7 +369,6 @@ struct ExerciseHeader: View {
                     } label: { Label("Which \(GymArea.name(choices.id).lowercased())", systemImage: "square.stack.3d.up") }
                     .pickerStyle(.menu)
                 }
-                if let collapse { Button(action: collapse) { Label("Collapse", systemImage: "chevron.up") } }
                 Divider()
                 // Logged sets go with it, so that asks first.
                 Button(role: .destructive) {
@@ -383,16 +391,19 @@ struct ExerciseHeader: View {
     }
 }
 
-/// A finished exercise, folded to one line. Tap to open it again.
+/// An exercise folded to one line: finished ones on their own, any when its header is
+/// tapped. Tap to open it again.
 struct CollapsedCard: View {
     let title: String
     let summary: String
+    var done = true
     let expand: () -> Void
 
     var body: some View {
         Button(action: expand) {
             HStack(spacing: 12) {
-                DoneMark(size: 32)
+                if done { DoneMark(size: 32) }
+                else { Circle().strokeBorder(Palette.stroke, lineWidth: 2).frame(width: 32, height: 32).accessibilityHidden(true) }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.headline).foregroundStyle(Palette.text)
                     Text(summary).font(.footnote).monospacedDigit().foregroundStyle(Palette.secondary)
@@ -638,32 +649,54 @@ struct GroupCard: View {
     let letter: String
     let current: WorkoutDraft.SetRef?
     @State private var swapIndex: Int?
+    @State private var expanded: Bool?
 
     var body: some View {
         if let w = model.activeWorkout, let first = w.items[safe: indices[0]] {
             let rounds = indices.map { w.items[safe: $0]?.sets.count ?? 0 }.max() ?? 0
             let roundsDone = (0..<rounds).filter { r in indices.allSatisfy { w.items[safe: $0]?.sets[safe: r].map { $0.done || $0.standIn == true } ?? true } }.count
+            let kind = first.groupKind == "circuit" ? "Circuit" : "Superset"
+            if expanded == false || (rounds > 0 && roundsDone >= rounds && expanded != true) {
+                CollapsedCard(title: "\(kind) \(letter): " + indices.compactMap { w.items[safe: $0]?.name }.joined(separator: ", "),
+                              summary: roundsDone >= rounds ? "All \(rounds) rounds done" : "\(roundsDone) of \(rounds) rounds done",
+                              done: rounds > 0 && roundsDone >= rounds) { withAnimation(.snappy) { expanded = true } }
+            } else {
             VStack(alignment: .leading, spacing: 12) {
+                Button { withAnimation(.snappy) { expanded = false } } label: {
                 HStack(spacing: 8) {
                     Text(first.groupKind == "circuit" ? "CIRCUIT \(letter)" : "SUPERSET \(letter)")
                         .font(.caption.weight(.bold)).tracking(0.6).foregroundStyle(Palette.text)
                         .padding(.horizontal, 10).padding(.vertical, 4).background(Palette.well, in: Capsule())
                     Text(roundCaption(done: roundsDone, total: rounds, item: first))
                         .font(.footnote).foregroundStyle(roundsDone >= rounds ? Palette.accentText : Palette.secondary)
+                    Spacer(minLength: 0)
                 }
+                .frame(minHeight: 32)
+                .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Folds the \(kind.lowercased())")
                 ForEach(Array(indices.enumerated()), id: \.element) { n, i in
                     if let item = w.items[safe: i] {
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Text("\(letter)\(n + 1)").font(.subheadline.weight(.heavy)).foregroundStyle(Palette.accentText).frame(width: 28, alignment: .leading)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.name).font(.headline).foregroundStyle(Palette.text)
-                                if let last = item.lastTime { Text("Last · \(last)").font(.caption).foregroundStyle(Palette.secondary) }
-                                if let cue = item.cue { Text(cue).font(.caption).foregroundStyle(Palette.secondary) }
-                                if item.calibrate {
-                                    Text("New exercise: start light and work up to the target effort.").font(.caption).foregroundStyle(Palette.secondary)
+                            // The names fold the whole superset too.
+                            Button { withAnimation(.snappy) { expanded = false } } label: {
+                                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                    Text("\(letter)\(n + 1)").font(.subheadline.weight(.heavy)).foregroundStyle(Palette.accentText).frame(width: 28, alignment: .leading)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.name).font(.headline).foregroundStyle(Palette.text)
+                                        if let last = item.lastTime { Text("Last · \(last)").font(.caption).foregroundStyle(Palette.secondary) }
+                                        if let cue = item.cue { Text(cue).font(.caption).foregroundStyle(Palette.secondary) }
+                                        if item.calibrate {
+                                            Text("New exercise: start light and work up to the target effort.").font(.caption).foregroundStyle(Palette.secondary)
+                                        }
+                                    }
+                                    Spacer(minLength: 0)
                                 }
+                                .contentShape(Rectangle())
                             }
-                            Spacer(minLength: 0)
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Folds the \(first.groupKind == "circuit" ? "circuit" : "superset")")
                             if item.hasOpenSets {
                                 Menu {
                                     Button { swapIndex = i } label: { Label("Swap exercise", systemImage: "arrow.left.arrow.right") }
@@ -697,6 +730,7 @@ struct GroupCard: View {
             .sheet(isPresented: .init(get: { swapIndex != nil }, set: { if !$0 { swapIndex = nil } })) {
                 if let i = swapIndex { SwapSheet(index: i) }
             }
+            }
         }
     }
 
@@ -713,19 +747,37 @@ struct CardioCard: View {
     @Environment(AppModel.self) private var model
     let index: Int
     @ScaledMetric(relativeTo: .title3) private var height: CGFloat = 52
+    /// Folded by tapping its header.
+    @State private var folded = false
 
     var body: some View {
         if let c = model.activeWorkout?.cardio[safe: index] {
             let binding = Binding(get: { model.activeWorkout?.cardio[safe: index] ?? c },
                                   set: { model.activeWorkout?.cardio[index] = $0 })
             let unit = CardioUnits.unit(c.modality, model.units)
+            if folded {
+                CollapsedCard(title: CardioSection.label(c.modality),
+                              summary: [c.minutes.map { "\(TrainingMath.number($0, places: 0)) min" },
+                                        c.distance.flatMap { d in unit.map { "\(TrainingMath.number(d, places: 2)) \($0.label)" } }]
+                                .compactMap { $0 }.joined(separator: " · "),
+                              done: c.done) { withAnimation(.snappy) { folded = false } }
+            } else {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
-                    Image(systemName: CardioSection.symbol(c.modality)).font(.title3).foregroundStyle(Palette.accentText)
                     let canTreadmill = WorkoutDraft.CardioItem.treadmillModalities.contains(c.modality)
                     let canIndoor = canTreadmill || c.modality == "bike"
-                    Text(CardioSection.label(c.modality) + (c.indoor == true && !canIndoor ? " · indoor" : ""))
-                        .font(.title3.bold()).foregroundStyle(Palette.text)
+                    Button { withAnimation(.snappy) { folded = true } } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: CardioSection.symbol(c.modality)).font(.title3).foregroundStyle(Palette.accentText)
+                            Text(CardioSection.label(c.modality) + (c.indoor == true && !canIndoor ? " · indoor" : ""))
+                                .font(.title3.bold()).foregroundStyle(Palette.text)
+                            Spacer(minLength: 0)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Folds it")
                     if canIndoor {
                         Spacer(minLength: 4)
                         TreadmillChip(indoor: binding.indoor, indoorWord: canTreadmill ? "Treadmill" : "Indoor")
@@ -753,6 +805,7 @@ struct CardioCard: View {
                 }
             }
             .card(padding: 14)
+            }
         }
     }
 }

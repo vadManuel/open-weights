@@ -31,6 +31,12 @@ extension WorkoutDraft {
 
 extension WorkoutDraft.Item {
     /// "4 sets · top 205 × 5 @ 8"
+    /// A folded exercise that isn't finished: "3 sets", "1 of 3 sets done".
+    var openSummary: String {
+        let done = sets.filter(\.done).count
+        return done == 0 ? "\(sets.count) \(sets.count == 1 ? "set" : "sets")" : "\(done) of \(sets.count) sets done"
+    }
+
     func doneSummary(unit: String) -> String {
         let done = sets.filter(\.done)
         let count = "\(done.count) \(done.count == 1 ? "set" : "sets")"
