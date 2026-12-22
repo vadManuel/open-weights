@@ -11,7 +11,7 @@ extension AppModel {
             WidgetSummary.Next(name: s.session.name, day: s.entry?.date ?? s.session.date,
                                detail: s.entry.flatMap { e in schedule.map { "Week \(e.week) of \($0.weeks)" } },
                                minutes: s.session.estimated_minutes, exercises: s.session.lines.count,
-                               gym: gymFor(session: s.session)?.name, lifts: widgetLifts(s))
+                               gym: gymFor(session: s.session)?.name, lifts: widgetLifts(s), symbol: s.session.kind.symbol)
         }
         let week = weekDays.map { d -> WidgetSummary.DayState in
             switch d.state { case .done: .done; case .planned: .planned; case .rest: .rest }
@@ -77,11 +77,32 @@ extension AppModel {
             let stretchIds = try Stretching.sessionIds(db, among: rows.map { $0["id"] })
             for r in rows { if stretchIds.contains(r["id"]) { stretched.insert(r["local_date"]) } else { logged.insert(r["local_date"]) } }
         }
-        let open = Dictionary(grouping: (schedule?.entries ?? []).filter { !programDone.contains($0.id) }, by: \.date)
-        var days = "", day = first
-        while day <= last {
-            days += logged.contains(day) ? "d" : open[day] != nil ? (day < today ? "m" : "p") : stretched.contains(day) ? "s" : "r"
-            day = calendar.adding(days: 1, to: day)
+        var days = "", symbols: [String]? = nil
+        if schedule != nil {
+            // The program's weeks as Plan draws them: a late workout ticks its planned day,
+            // a skipped one stays, each open day with its kind.
+            symbols = []
+            var m = first
+            while m <= last {
+                for d in planDays(from: m) {
+                    switch d.mark(today: today) {
+                    case .done: days += "d"
+                    case .missed: days += "m"
+                    case .planned: days += "p"
+                    case .stretched: days += "s"
+                    case .stretchPlanned: days += "x"
+                    case .rest: days += "r"
+                    }
+                    symbols?.append(d.kind?.symbol ?? "")
+                }
+                m = calendar.adding(days: 7, to: m)
+            }
+        } else {
+            var day = first
+            while day <= last {
+                days += logged.contains(day) ? "d" : stretched.contains(day) ? "s" : "r"
+                day = calendar.adding(days: 1, to: day)
+            }
         }
         guard let s = schedule, let program = activeProgram?.programPlan else {
             return .init(program: nil, subtitle: "days trained in 8 weeks", week: nil, weeks: nil, firstMonday: first,
@@ -89,13 +110,13 @@ extension AppModel {
         }
         let start = s.entries.first?.date ?? today
         let week = today >= start ? (s.week(containing: today) ?? 1) : nil
-        let phase = s.entries.first { $0.week == (week ?? 1) }?.phase ?? ""
+        let phase = ProgramPhase.words(s.entries.first { $0.week == (week ?? 1) }?.phase ?? "") ?? ""
         let subtitle = week.map { ["Week \($0) of \(s.weeks)", phase.isEmpty ? nil : phase.lowercased()].compactMap { $0 }.joined(separator: ", ") }
             ?? "Starts \(relativeDay(start) == "Tomorrow" ? "tomorrow" : relativeDay(start))"
         let missed = s.entries.filter { !programDone.contains($0.id) && $0.date < today }.count
         // The small widget's seven days are this calendar week, Monday to Sunday, even when the
         // program's weeks run Friday to Thursday (owner, Dec 12): the week you're in.
-        return .init(program: program.name, subtitle: subtitle, week: week, weeks: s.weeks, firstMonday: first, days: days,
+        return .init(program: program.name, subtitle: subtitle, week: week, weeks: s.weeks, firstMonday: first, days: days, symbols: symbols,
                      done: s.entries.filter { programDone.contains($0.id) }.count, total: s.entries.count, missed: missed, next: next,
                      weekStart: nil)
     }

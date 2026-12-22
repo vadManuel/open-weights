@@ -128,17 +128,29 @@ struct ProgramWidgetView: View {
                 Text(g.program ?? "\(g.done) days").font(.system(size: 17, weight: .heavy).width(.expanded))
                     .foregroundStyle(WColor.text).lineLimit(2).minimumScaleFactor(0.7)
                 Text(g.subtitle).font(.caption2.weight(.semibold)).foregroundStyle(WColor.secondary).lineLimit(2)
+                if let weeks = g.weeks, g.program != nil {
+                    // How far through the program, which the two weeks beside don't show.
+                    HStack(spacing: 2) {
+                        ForEach(0..<weeks, id: \.self) { k in
+                            Capsule().fill(k < (g.week ?? 0) ? WColor.accent : WColor.hairline).frame(height: 4)
+                                .widgetAccentable(k < (g.week ?? 0))
+                        }
+                    }
+                    .padding(.top, 2)
+                    .accessibilityHidden(true)
+                }
                 Spacer(minLength: 0)
                 if g.program != nil {
-                    Text("\(g.done) of \(g.total) done" + (g.missed > 0 ? ", \(g.missed) missed" : ""))
+                    Text("\(g.done) of \(g.total) done" + (g.missed > 0 ? ", \(g.missed) skipped" : ""))
                         .font(.caption2.weight(.bold)).foregroundStyle(WColor.text).lineLimit(1).minimumScaleFactor(0.8)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            DayGrid(grid: g, today: WidgetDays().day(date))
+            if g.symbols != nil { TwoWeeks(grid: g, today: WidgetDays().day(date)) }
+            else { DayGrid(grid: g, today: WidgetDays().day(date)) }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([g.program ?? "Last 8 weeks", g.subtitle, g.program != nil ? "\(g.done) of \(g.total) done, \(g.missed) missed" : nil,
+        .accessibilityLabel([g.program ?? "Last 8 weeks", g.subtitle, g.program != nil ? "\(g.done) of \(g.total) done, \(g.missed) skipped" : nil,
                              g.next.map { "Next: \($0)" }].compactMap { $0 }.joined(separator: ". "))
     }
 }
@@ -160,7 +172,8 @@ struct WeekDays: View {
                 let k = offset + i
                 let isToday = days.day(date) == today
                 VStack(spacing: 2) {
-                    DayCell(state: k >= 0 && k < chars.count ? chars[k] : "r", isToday: isToday, size: 15)
+                    DayCell(state: k >= 0 && k < chars.count ? chars[k] : "r", isToday: isToday, size: grid.symbols == nil ? 15 : 20,
+                            symbol: grid.symbols.flatMap { k >= 0 && k < $0.count ? $0[k] : nil }, bare: true)
                     Text(date.formatted(.dateTime.weekday(.narrow))).font(.system(size: 9, weight: isToday ? .heavy : .semibold))
                         .foregroundStyle(isToday ? WColor.accentText : WColor.secondary)
                 }
@@ -201,28 +214,94 @@ struct DayCell: View {
     let state: Character
     let isToday: Bool
     let size: CGFloat
+    /// The day's kind as an SF Symbol ("" or nil: none), inside today's and skipped rings.
+    var symbol: String? = nil
+    /// A planned day as the symbol alone (the small widget, where a ring would crush it).
+    var bare = false
 
     /// The app's day marks (DayMark), small: done = cyan disc with a tick, today = thick cyan
-    /// ring, planned = thin ring, missed = dashed ring, rest = a dot.
+    /// ring, planned = thin ring, missed = dashed ring, rest = a dot. With symbols, no symbol
+    /// goes inside a ring under 20 pt.
     var body: some View {
+        let sym = (symbol?.isEmpty ?? true) || size < 20 ? nil : symbol
+        let glyph = { (name: String, color: Color) in
+            Image(systemName: name).font(.system(size: size * 0.42, weight: .bold)).foregroundStyle(color)
+        }
         ZStack {
             switch state {
             case "d":
                 Circle().fill(WColor.done).widgetAccentable()
                 Image(systemName: "checkmark").font(.system(size: size * 0.5, weight: .heavy)).foregroundStyle(WColor.onAccent)
-            case "m": Circle().strokeBorder(WColor.secondary, style: StrokeStyle(lineWidth: 1.2, dash: [2, 1.5]))
+            case "m":
+                Circle().strokeBorder(WColor.secondary, style: StrokeStyle(lineWidth: 1.5, dash: [2.5, 2]))
+                if let sym { glyph(sym, WColor.secondary) }
             case "s":
                 // Stretched, no workout: a small dot, as in the app.
-                if isToday { Circle().strokeBorder(WColor.accent, lineWidth: max(2.5, size * 0.16)).widgetAccentable() }
+                if isToday { Circle().strokeBorder(WColor.accent, lineWidth: max(3, size * 0.16)).widgetAccentable() }
                 Circle().fill(WColor.accent).frame(width: size * 0.4, height: size * 0.4).widgetAccentable()
-            case "p" where isToday: Circle().strokeBorder(WColor.accent, lineWidth: max(2.5, size * 0.16)).widgetAccentable()
-            case "p": Circle().strokeBorder(WColor.text, lineWidth: 1.5)
+            case "x":
+                // A stretch planned on a day without a workout: the stretch figure, no ring.
+                if isToday { Circle().strokeBorder(WColor.accent, lineWidth: max(3, size * 0.16)).widgetAccentable() }
+                if size >= 15 { glyph("figure.flexibility", isToday ? WColor.text : WColor.secondary) }
+                else { Circle().fill(WColor.stroke).frame(width: 3, height: 3) }
+            case "p" where isToday:
+                Circle().strokeBorder(WColor.accent, lineWidth: max(3, size * 0.16)).widgetAccentable()
+                if let sym { glyph(sym, WColor.text).widgetAccentable() }
+            case "p":
+                if bare, let s = symbol, !s.isEmpty {
+                    Image(systemName: s).font(.system(size: size * 0.7, weight: .bold)).foregroundStyle(WColor.text)
+                } else {
+                    Circle().strokeBorder(WColor.text, lineWidth: 1.5)
+                    if let sym { glyph(sym, WColor.text) }
+                }
             default:
-                if isToday { Circle().strokeBorder(WColor.accent, lineWidth: max(2.5, size * 0.16)).widgetAccentable() }
+                if isToday { Circle().strokeBorder(WColor.accent, lineWidth: max(3, size * 0.16)).widgetAccentable() }
                 Circle().fill(WColor.stroke).frame(width: 3, height: 3)
             }
         }
         .frame(width: size, height: size)
+    }
+}
+
+/// The medium widget with a program: this week and next as rows, each day's kind in its ring;
+/// next week quieter.
+struct TwoWeeks: View {
+    let grid: WidgetSummary.Grid
+    let today: String
+
+    var body: some View {
+        let days = WidgetDays()
+        let chars = Array(grid.days)
+        let first = days.date(grid.firstMonday) ?? .now
+        let thisMonday = days.date(days.weekStart(days.date(today) ?? .now)) ?? .now
+        let offset = days.calendar.dateComponents([.day], from: first, to: thisMonday).day ?? 0
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 0) {
+                Color.clear.frame(width: 28, height: 1)
+                ForEach(0..<7, id: \.self) { i in
+                    let date = days.calendar.date(byAdding: .day, value: i, to: thisMonday) ?? thisMonday
+                    let isToday = days.day(date) == today
+                    Text(date.formatted(.dateTime.weekday(.narrow))).font(.system(size: 9, weight: isToday ? .heavy : .semibold))
+                        .foregroundStyle(isToday ? WColor.accentText : WColor.secondary).frame(maxWidth: .infinity)
+                }
+            }
+            ForEach(0..<2, id: \.self) { w in
+                HStack(spacing: 0) {
+                    Text(w == 0 ? "Now" : "Next").font(.system(size: 10, weight: .bold)).foregroundStyle(WColor.secondary)
+                        .frame(width: 28, alignment: .leading)
+                    ForEach(0..<7, id: \.self) { i in
+                        let k = offset + 7 * w + i
+                        let date = days.calendar.date(byAdding: .day, value: 7 * w + i, to: thisMonday) ?? thisMonday
+                        DayCell(state: k >= 0 && k < chars.count ? chars[k] : "r", isToday: days.day(date) == today, size: 22,
+                                symbol: grid.symbols.flatMap { k >= 0 && k < $0.count ? $0[k] : nil })
+                            .opacity(w == 1 ? 0.6 : 1)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: 200)
+        .accessibilityHidden(true)
     }
 }
 

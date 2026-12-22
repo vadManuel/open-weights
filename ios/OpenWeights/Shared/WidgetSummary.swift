@@ -18,6 +18,8 @@ struct WidgetSummary: Codable, Equatable {
         var gym: String?
         /// The first lifts, with what to load: the Next up and Lock Screen widgets.
         var lifts: [Lift]? = nil
+        /// The session's kind as an SF Symbol (dumbbell.fill, figure.run), beside its day.
+        var symbol: String? = nil
     }
 
     struct Lift: Codable, Equatable {
@@ -66,8 +68,11 @@ struct WidgetSummary: Codable, Equatable {
         /// Monday of the first column.
         var firstMonday: String
         /// One letter per day from `firstMonday`, column by column: d done, m missed,
-        /// p planned, r rest.
+        /// p planned, s stretched, x a stretch planned (no workout), r rest.
         var days: String
+        /// Each day's kind as an SF Symbol, "" for none, parallel to `days` (planned and
+        /// skipped days show it). Nil in summaries from before Dec 21.
+        var symbols: [String]? = nil
         var done: Int
         var total: Int
         var missed: Int

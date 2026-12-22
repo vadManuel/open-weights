@@ -14,6 +14,8 @@ struct WorkoutStatsRow: View {
     var kcalMeasured = false
     /// A stretch session: its stretches stand in for sets, and there's no effort.
     var stretches: Int? = nil
+    /// A saved workout: tapping the effort changes it.
+    var changeEffort: (() -> Void)? = nil
 
     var body: some View {
         StatsRow {
@@ -26,7 +28,15 @@ struct WorkoutStatsRow: View {
             } else {
                 Stat(value: "\(sets)", label: sets == 1 ? "set" : "sets")
             }
-            if stretches == nil { Stat(value: effort.map { "\(TrainingMath.number($0))/10" } ?? "–", label: "effort") }
+            if stretches == nil {
+                let stat = Stat(value: effort.map { "\(TrainingMath.number($0))/10" } ?? "–", label: "effort", link: changeEffort != nil)
+                if let changeEffort {
+                    Button(action: changeEffort) { stat.contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Effort \(effort.map { TrainingMath.number($0) } ?? "not set") of 10")
+                        .accessibilityHint("Changes it")
+                } else { stat }
+            }
             if let kcal { Stat(value: kcal.formatted(), label: kcalMeasured ? "kcal" : "kcal, est.") }
         }
     }

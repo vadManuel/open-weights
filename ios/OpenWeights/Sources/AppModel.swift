@@ -30,6 +30,9 @@ final class AppModel {
     private(set) var activeProgram: PlanRecord?
     private(set) var schedule: ProgramSchedule?
     private(set) var programDone: Set<String> = []
+    /// Logged workouts that stand for a program session, by id → the day it was planned (a
+    /// late one shows on its planned day in the week views).
+    private(set) var programWorkouts: [String: String] = [:]
     /// Sessions of open plans already logged, as "plan:ref": they leave Today and Plan.
     private(set) var planSessionsDone: Set<String> = []
     private(set) var incomingPrograms: [PlanRecord] = []
@@ -213,6 +216,21 @@ final class AppModel {
             activeProgram = try programs.active()
             schedule = activeProgram?.programPlan.map { ProgramSchedule($0, calendar: calendar) }
             programDone = try activeProgram.map { try programs.completed($0.id) } ?? []
+            programWorkouts = [:]
+            if let program = activeProgram, let schedule, let first = schedule.entries.first?.date, let last = schedule.lastDate {
+                // A workout done late counts for the day it was planned, also one logged under
+                // an earlier copy of the program (matched by name in its week).
+                let logged = try db.writer.read { db in
+                    try WorkoutSession.filter(Column("local_date") >= calendar.adding(days: -7, to: first) && Column("local_date") <= calendar.adding(days: 7, to: last))
+                        .fetchAll(db)
+                }
+                let stretches = try db.writer.read { try Stretching.sessionIds($0, among: logged.map(\.id)) }
+                let rows = logged.filter { !stretches.contains($0.id) }.map { (id: $0.id, day: $0.localDate, name: $0.name, planId: $0.planId) }
+                let map = schedule.attribution(logged: rows, programId: program.id, calendar: calendar)
+                let days = Dictionary(uniqueKeysWithValues: schedule.entries.map { ($0.id, $0.date) })
+                programWorkouts = map.compactMapValues { days[$0] }
+                programDone.formUnion(map.values)
+            }
             planSessionsDone = Set(try inbox.flatMap { p in try workouts.loggedSessions(plan: p.id).map { "\(p.id):\($0)" } })
             incomingPrograms = try programs.incoming()
         } catch {
@@ -533,6 +551,26 @@ final class AppModel {
             Task { await saveWorkoutsToHealth() } // its copy in Apple Health goes too
         } catch {
             message = "Couldn't delete: \(error.localizedDescription)"
+        }
+    }
+
+    /// Changes a saved workout's effort (1–10), with Undo; the assistant's copy follows.
+    func setEffort(_ session: WorkoutSession, to value: Double) {
+        let before = try? db.writer.read { try Double.fetchOne($0, sql: "SELECT session_rpe FROM session WHERE id = ?", arguments: [session.id]) }
+        do {
+            try db.writer.write { try $0.execute(sql: "UPDATE session SET session_rpe = ? WHERE id = ?", arguments: [value, session.id]) }
+            reload()
+            message = "Effort changed to \(TrainingMath.number(value))"
+            undo = { [weak self] in
+                guard let self else { return }
+                try? self.db.writer.write { try $0.execute(sql: "UPDATE session SET session_rpe = ? WHERE id = ?", arguments: [before ?? nil, session.id]) }
+                self.reload()
+                self.undo = nil
+                Task { await self.syncNow() }
+            }
+            Task { await syncNow() }
+        } catch {
+            message = "Couldn't change it: \(error.localizedDescription)"
         }
     }
 

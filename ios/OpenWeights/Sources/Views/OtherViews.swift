@@ -251,6 +251,9 @@ struct SessionDetail: View {
     @State private var calories: Calories.Estimate?
     @State private var missing: [Calories.Need] = []
     @State private var explaining = false
+    @State private var changingEffort = false
+    /// The effort as changed here (the session passed in is a copy from before).
+    @State private var effort: Double?
     @ScaledMetric(relativeTo: .largeTitle) private var titleSize: CGFloat = 30
 
     var body: some View {
@@ -266,7 +269,8 @@ struct SessionDetail: View {
                 let cardioMin = cardio.reduce(0) { $0 + $1.durationS } / 60
                 WorkoutStatsRow(minutes: rows.isEmpty && cardioMin > 0 ? cardioMin : session.minutes,
                                 sets: rows.reduce(0) { $0 + $1.sets.count }, meters: cardio.compactMap(\.distanceM).reduce(0, +),
-                                effort: session.sessionRpe, kcal: calories?.shown, kcalMeasured: calories?.isMeasured ?? false)
+                                effort: effort ?? session.sessionRpe, kcal: calories?.shown, kcalMeasured: calories?.isMeasured ?? false,
+                                changeEffort: preview || session.source == "healthkit" ? nil : { changingEffort = true })
                 caloriesRow
                 if let standing, !preview {
                     EarnedSection(awards: standing.earned(in: session.id), bests: standing.bests[session.id] ?? [], units: model.units)
@@ -329,6 +333,12 @@ struct SessionDetail: View {
         .navigationTitle(ExerciseName.plain(session.displayName))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(removing: .title) // the stamped name below says it
+        .sheet(isPresented: $changingEffort) {
+            EffortSheet(current: effort ?? session.sessionRpe) { v in
+                model.setEffort(session, to: v)
+                effort = v
+            }
+        }
         .sheet(isPresented: $explaining) { CaloriesExplainer() }
         .task {
             if !preview {
@@ -1440,4 +1450,29 @@ struct ShareSheet: UIViewControllerRepresentable {
         UIActivityViewController(activityItems: items, applicationActivities: nil)
     }
     func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
+}
+
+/// Changing a saved workout's effort: the same 1–10 as Finish (#43).
+struct EffortSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let current: Double?
+    let save: (Double) -> Void
+    @State private var rpe: Int?
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 20) {
+                EffortPicker(rpe: $rpe)
+                Spacer(minLength: 0)
+                Button("Save") { if let rpe { save(Double(rpe)); dismiss() } }
+                    .buttonStyle(PrimaryButtonStyle(height: 56))
+                    .disabled(rpe == nil || rpe.map(Double.init) == current)
+            }
+            .padding(20)
+            .toolbar { ToolbarItem(placement: .topBarLeading) { Button(role: .close) { dismiss() } } }
+            .screenBackground()
+        }
+        .presentationDetents([.medium])
+        .onAppear { rpe = current.map { Int($0.rounded()) } }
+    }
 }

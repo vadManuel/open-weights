@@ -120,6 +120,14 @@ extension SessionPlan {
         return parts.joined(separator: ", ")
     }
 
+    /// A row's short line: "55 min, 6 lifts", "40 min".
+    var brief: String {
+        guard !isStretch, kind == .lift else { return "\(estimated_minutes) min" }
+        let n = blocks.filter { $0.phase != "warmup" && $0.phase != "cooldown" }
+            .flatMap { $0.exercises ?? [] }.filter { !Stretching.isStretch($0.exercise_id) }.count
+        return n > 0 ? "\(estimated_minutes) min, \(n) \(n == 1 ? "lift" : "lifts")" : "\(estimated_minutes) min"
+    }
+
     func hasRound(_ phase: String) -> Bool { blocks.contains { $0.phase == phase } }
 
     /// One line per exercise or cardio block in the workout itself (not the optional

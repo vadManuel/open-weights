@@ -31,6 +31,8 @@ extension AppModel {
         /// Workouts only (stretch sessions aren't workout days).
         var doneWorkouts: [WorkoutSession] { done.filter { !stretchIds.contains($0.id) } }
         var openWorkouts: [Open] { open.filter { !$0.startable.session.isStretch } }
+        /// What kind of day is still to do (or was skipped): the symbol in its ring.
+        var kind: SessionKind? { SessionKind.primary(openWorkouts.map { $0.startable.session.kind }) }
 
         /// A workout's mark wins; a stretch-only day gets its own small mark, and a stretch
         /// that wasn't done is never missed.
@@ -43,20 +45,24 @@ extension AppModel {
         }
     }
 
-    /// Seven days from a Monday: sessions logged on each, and program and plan sessions
-    /// dated that day that aren't done yet.
+    /// Seven days from a Monday: what was done each day, and program and plan sessions dated
+    /// that day that aren't done yet. A program session done late shows on the day it was
+    /// planned (owner, Dec 21), so a skipped run stays visible.
     func planDays(from monday: String, newSince: Date = .distantFuture) -> [PlanDay] {
         let entries = (schedule?.entries ?? []).filter { !programDone.contains($0.id) }
         let plans = openPlanSessions
         let sunday = calendar.adding(days: 6, to: monday)
         // From the database, not `history` (the newest 100): older weeks keep what was done.
-        let logged = (try? db.writer.read { db in
-            try WorkoutSession.filter(Column("local_date") >= monday && Column("local_date") <= sunday).order(Column("started_at")).fetchAll(db)
+        // A week either side too, for program sessions done late or early.
+        let around = (try? db.writer.read { db in
+            try WorkoutSession.filter(Column("local_date") >= calendar.adding(days: -7, to: monday) && Column("local_date") <= calendar.adding(days: 7, to: sunday))
+                .order(Column("started_at")).fetchAll(db)
         }) ?? []
+        let logged = around.filter { (monday...sunday).contains(shownDay($0)) }
         let stretchIds = (try? db.writer.read { try Stretching.sessionIds($0, among: logged.map(\.id)) }) ?? []
         return (0..<7).map { i in
             let day = calendar.adding(days: i, to: monday)
-            let done = logged.filter { $0.localDate == day }
+            let done = logged.filter { shownDay($0) == day }
             var open = entries.filter { $0.date == day }.map { PlanDay.Open(startable: Startable(plan: nil, entry: $0, session: $0.session), isNew: false) }
             open += plans.filter { $0.session.date == day }.map { s in
                 PlanDay.Open(startable: s, isNew: (s.plan?.receivedAt).map { $0 > newSince } ?? false)
@@ -66,6 +72,10 @@ extension AppModel {
             return PlanDay(day: day, done: done, open: open, stretchIds: stretchIds)
         }
     }
+
+    /// The day a logged workout shows on in the week views: its program session's planned
+    /// day, else the day it was done.
+    func shownDay(_ s: WorkoutSession) -> String { programWorkouts[s.id] ?? s.localDate }
 
     /// "52 min · 18 sets" or "33 min · 2.0 mi" for logged sessions, by id.
     func sessionStatLines(_ sessions: [WorkoutSession]) -> [String: String] {

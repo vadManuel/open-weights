@@ -44,7 +44,12 @@ struct NextUpWidgetView: View {
 
     func head(_ next: WidgetSummary.Next) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            dayTag(next)
+            HStack(spacing: 6) {
+                dayTag(next)
+                if let symbol = next.symbol {
+                    Image(systemName: symbol).font(.system(size: 13, weight: .bold)).foregroundStyle(WColor.text).accessibilityHidden(true)
+                }
+            }
             Text(next.name).font(.system(size: 19, weight: .heavy).width(.expanded)).foregroundStyle(WColor.text)
                 .lineLimit(2).minimumScaleFactor(0.6)
             Text("\(next.exercises) \(next.exercises == 1 ? "exercise" : "exercises"), \(next.minutes) min").font(.caption.weight(.semibold))

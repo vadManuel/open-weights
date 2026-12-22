@@ -96,6 +96,8 @@ struct CardRow<Leading: View, Trailing: View>: View {
     var bold = false
     var dim = false
     var chevron = true
+    /// An SF Symbol before the title: a session's kind (dumbbell, runner, bike).
+    var symbol: String? = nil
     @ViewBuilder var leading: Leading
     @ViewBuilder var trailing: Trailing
 
@@ -104,9 +106,12 @@ struct CardRow<Leading: View, Trailing: View>: View {
             leading
             VStack(alignment: .leading, spacing: 2) {
                 if let overline { Text(overline).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.secondary) }
-                Text(title).font(.body.weight(bold ? .bold : .semibold))
-                    .foregroundStyle(dim ? Palette.secondary : Palette.text)
-                    .multilineTextAlignment(.leading)
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    if let symbol { Image(systemName: symbol).font(.subheadline.weight(.bold)).foregroundStyle(Palette.secondary).accessibilityHidden(true) }
+                    Text(title).font(.body.weight(bold ? .bold : .semibold))
+                        .foregroundStyle(dim ? Palette.secondary : Palette.text)
+                        .multilineTextAlignment(.leading)
+                }
                 if let subtitle { Text(subtitle).font(.subheadline.weight(.medium)).foregroundStyle(Palette.secondary).multilineTextAlignment(.leading) }
             }
             Spacer(minLength: 8)
@@ -129,16 +134,17 @@ extension View {
 }
 
 extension CardRow where Leading == EmptyView, Trailing == EmptyView {
-    init(overline: String? = nil, title: String, subtitle: String? = nil, value: String? = nil, bold: Bool = false, dim: Bool = false, chevron: Bool = true) {
-        self.init(overline: overline, title: title, subtitle: subtitle, value: value, bold: bold, dim: dim, chevron: chevron,
+    init(overline: String? = nil, title: String, subtitle: String? = nil, value: String? = nil, bold: Bool = false, dim: Bool = false, chevron: Bool = true,
+         symbol: String? = nil) {
+        self.init(overline: overline, title: title, subtitle: subtitle, value: value, bold: bold, dim: dim, chevron: chevron, symbol: symbol,
                   leading: { EmptyView() }, trailing: { EmptyView() })
     }
 }
 
 extension CardRow where Leading == EmptyView {
     init(overline: String? = nil, title: String, subtitle: String? = nil, value: String? = nil, bold: Bool = false, dim: Bool = false, chevron: Bool = true,
-         @ViewBuilder trailing: () -> Trailing) {
-        self.init(overline: overline, title: title, subtitle: subtitle, value: value, bold: bold, dim: dim, chevron: chevron,
+         symbol: String? = nil, @ViewBuilder trailing: () -> Trailing) {
+        self.init(overline: overline, title: title, subtitle: subtitle, value: value, bold: bold, dim: dim, chevron: chevron, symbol: symbol,
                   leading: { EmptyView() }, trailing: trailing)
     }
 }

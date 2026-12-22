@@ -8,7 +8,12 @@ import SwiftUI
 enum DayMark {
     case done, planned, missed, today, rest, restToday, stretched, stretchPlanned, stretchToday
 
-    @MainActor @ViewBuilder func view(size: CGFloat = 28) -> some View {
+    /// The mark, with the day's kind inside planned, today and skipped rings (Plan's board,
+    /// Today's week). A stretch-only day is the stretch figure alone: not a workout day.
+    @MainActor @ViewBuilder func view(size: CGFloat = 28, kind: SessionKind? = nil) -> some View {
+        let symbol = { (k: SessionKind, color: Color) in
+            Image(systemName: k.symbol).font(.system(size: size * 0.42, weight: .bold)).foregroundStyle(color)
+        }
         switch self {
         case .done:
             ZStack {
@@ -16,15 +21,30 @@ enum DayMark {
                 Image(systemName: "checkmark").font(.system(size: size * 0.42, weight: .heavy)).foregroundStyle(Palette.onDone)
             }
             .frame(width: size, height: size)
-        case .planned: Circle().strokeBorder(Palette.text, lineWidth: 2).frame(width: size, height: size)
-        case .missed: Circle().strokeBorder(Palette.secondary, style: StrokeStyle(lineWidth: 2, dash: [3, 3])).frame(width: size, height: size)
-        case .today: Circle().strokeBorder(Palette.accent, lineWidth: max(3, size * 0.14)).frame(width: size, height: size)
+        case .planned:
+            ZStack {
+                Circle().strokeBorder(Palette.text, lineWidth: 2)
+                if let kind { symbol(kind, Palette.text) }
+            }
+            .frame(width: size, height: size)
+        case .missed:
+            ZStack {
+                Circle().strokeBorder(Palette.secondary, style: StrokeStyle(lineWidth: 2, dash: [3, 3]))
+                if let kind { symbol(kind, Palette.secondary) }
+            }
+            .frame(width: size, height: size)
+        case .today:
+            ZStack {
+                Circle().strokeBorder(Palette.accent, lineWidth: max(3, size * 0.14))
+                if let kind { symbol(kind, Palette.text) }
+            }
+            .frame(width: size, height: size)
         case .stretched:
             Circle().fill(Palette.accent).frame(width: 12, height: 12).frame(width: size, height: size)
         case .stretchPlanned, .stretchToday:
             ZStack {
                 if self == .stretchToday { Circle().strokeBorder(Palette.accent, lineWidth: max(3, size * 0.14)) }
-                Circle().strokeBorder(Palette.text, lineWidth: 2).frame(width: 14, height: 14)
+                symbol(.stretch, self == .stretchToday ? Palette.text : Palette.secondary)
             }
             .frame(width: size, height: size)
         case .rest, .restToday:
@@ -33,6 +53,18 @@ enum DayMark {
                 Circle().fill(Palette.tertiary).frame(width: 5, height: 5)
             }
             .frame(width: size, height: size)
+        }
+    }
+
+    /// A day's mark from what it holds: the same everywhere a week is drawn.
+    static func of(_ mark: AppModel.PlanDay.Mark, today: Bool) -> DayMark {
+        switch mark {
+        case .done: .done
+        case .planned: today ? .today : .planned
+        case .missed: .missed
+        case .rest: today ? .restToday : .rest
+        case .stretched: .stretched
+        case .stretchPlanned: today ? .stretchToday : .stretchPlanned
         }
     }
 }
@@ -101,13 +133,16 @@ struct DateColumn: View {
 struct Stat: View {
     let value: String
     let label: String
+    /// Tappable: the label reads as a link ("effort ›").
+    var link = false
     @ScaledMetric(relativeTo: .title) private var size: CGFloat = 26
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(value).font(.stamped(min(size, 56))).monospacedDigit().foregroundStyle(Palette.text)
                 .lineLimit(1).minimumScaleFactor(0.6)
-            Text(label).font(.subheadline.weight(.medium)).foregroundStyle(Palette.secondary).lineLimit(2)
+            Text(link ? label + " ›" : label).font(.subheadline.weight(link ? .semibold : .medium))
+                .foregroundStyle(link ? Palette.accentText : Palette.secondary).lineLimit(2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)

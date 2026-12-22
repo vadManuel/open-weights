@@ -229,12 +229,40 @@ extension AppModel {
          "rotation":["A","R1","B","R2","C","CL"],
          "weeks":[{"week":1,"phase":"accumulation","encouragement":["Squats felt strong on Monday. Same groove today: brace, sit, drive.","Easy miles count. Keep it conversational and enjoy the run.","Bench moved fast last week. Earn every rep and finish with one in the tank.","Short and easy. This run is recovery, not a test.","Four weeks in a row. Hinge clean today and your back will thank you.","Climb for fun tonight. Try the problem you skipped last time."]},{"week":2,"phase":"accumulation"},{"week":3,"phase":"accumulation"},{"week":4,"phase":"deload","volume_scale":0.6},
                   {"week":5,"phase":"intensification"},{"week":6,"phase":"intensification"},{"week":7,"phase":"intensification"},{"week":8,"phase":"deload","volume_scale":0.6}]}}
-        """#.replacingOccurrences(of: "TODAY", with: today)
+        """#.replacingOccurrences(of: "TODAY", with: Self.demoProgramStart(today: today, calendar: calendar))
         guard let payload = try? JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)) else { return }
         try? db.writer.write { db in
             try PlanRecord(id: "demo-program", kind: "program", source: "import", receivedAt: .now, status: "inbox", payload: payload).save(db)
         }
         try? programs.accept("demo-program")
+        // -OpenWeightsDemoWeeksIn 2: the program began two Mondays ago. Week 1 all done but the
+        // climb; week 2 Strength A and B a day late (by name), C from the plan, both runs skipped.
+        if UserDefaults.standard.integer(forKey: "OpenWeightsDemoWeeksIn") > 0 {
+            let start = Self.demoProgramStart(today: today, calendar: calendar)
+            let log: [(offset: Int, name: String, entry: String?)] = [
+                (0, "Strength A", nil), (1, "Endurance run", nil), (2, "Strength B", nil), (3, "Easy run", nil), (4, "Strength C", nil),
+                (8, "Strength A", nil), (10, "Strength B", nil), (11, "Strength C", "w2-5"),
+            ]
+            for l in log {
+                let day = calendar.adding(days: l.offset, to: start)
+                guard day < today, let date = calendar.date(day)?.addingTimeInterval(18 * 3600) else { continue }
+                var w = workouts.emptyDraft(gym: todaysGym, now: date)
+                w.name = l.name
+                if let e = l.entry { w.planId = Programs.sessionPlanId(program: "demo-program", entry: e) }
+                if l.name.contains("run") {
+                    var run = WorkoutDraft.CardioItem(modality: "run", indoor: true, plan: nil, minutes: 30)
+                    run.distance = 2.0
+                    run.done = true
+                    w.cardio = [run]
+                } else if var item = try? workouts.item(for: "dumbbell_shoulder_press", group: 0, gym: todaysGym) {
+                    item.sets = (0..<3).map { _ in var s = item.sets[0]; s.id = UUID(); s.load = 30; s.reps = 10; s.done = true; return s }
+                    w.items = [item]
+                }
+                _ = try? workouts.finish(w, sessionRpe: 7, endedAt: date.addingTimeInterval(3000))
+            }
+            reload()
+            return
+        }
         // Monday to Thursday this week, logged before the program began.
         let monday = calendar.weekStart(today)
         for (i, name) in ["Upper", "Run: easy", "Pull", "Run: easy (Thursday)"].enumerated() {
@@ -257,6 +285,12 @@ extension AppModel {
             _ = try? workouts.finish(w, sessionRpe: 7, endedAt: date.addingTimeInterval(3000))
         }
         reload()
+    }
+
+    /// Today, or with -OpenWeightsDemoWeeksIn N the Monday N weeks back.
+    static func demoProgramStart(today: String, calendar: LocalCalendar) -> String {
+        let n = UserDefaults.standard.integer(forKey: "OpenWeightsDemoWeeksIn")
+        return n > 0 ? calendar.adding(days: -7 * n, to: calendar.weekStart(today)) : today
     }
 
     private func seedDemoPlan(kind: String) {
