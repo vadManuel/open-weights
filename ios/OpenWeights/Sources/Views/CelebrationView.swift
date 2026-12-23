@@ -529,26 +529,27 @@ struct CelebrationView: View {
 
     // MARK: Buttons
 
-    private var bottom: some View {
-        VStack(spacing: 4) {
-            if step == .shelf {
-                Button("Done") { dismiss() }.buttonStyle(PrimaryButtonStyle())
-                    .opacity(buttonsIn)
+    @ViewBuilder private var bottom: some View {
+        if step == .shelf {
+            // On glass, so the awards scrolling under it don't show through (owner).
+            GlassFooter {
                 if !awards.isEmpty {
                     Button {
                         dismiss()
                         model.tab = .progress
                         model.progressView = .trends
                         var path = NavigationPath(); path.append(AwardsRoute()); model.progressPath = path
-                    } label: { Text("See all awards").frame(maxWidth: .infinity) }
-                    .buttonStyle(TextActionStyle(font: .body.weight(.semibold)))
+                    } label: { Text("All awards") }
+                    .buttonStyle(SecondaryButtonStyle())
                 }
-            } else {
-                Button { toShelf() } label: { Text("Skip to shelf").frame(maxWidth: .infinity, minHeight: 52) }
-                    .buttonStyle(TextActionStyle(kind: .quiet, font: .body.weight(.semibold)))
+                Button("Done") { dismiss() }.buttonStyle(PrimaryButtonStyle())
             }
+            .opacity(buttonsIn)
+        } else {
+            Button { toShelf() } label: { Text("Skip to shelf").frame(maxWidth: .infinity, minHeight: 52) }
+                .buttonStyle(TextActionStyle(kind: .quiet, font: .body.weight(.semibold)))
+                .padding(.horizontal, 20).padding(.bottom, 4)
         }
-        .padding(.horizontal, 20).padding(.bottom, 4)
     }
 
     private var bestText: BestText { BestText(units: model.units) }

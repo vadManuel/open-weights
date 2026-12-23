@@ -544,7 +544,8 @@ struct SetHero: View {
     var repWord: String {
         let one = self.set.reps == 1
         guard item.perSide == true else { return one ? "rep" : "reps" }
-        return (one ? "rep each " : "reps each ") + item.sideWord
+        // "Each side", not arm or leg: a guess at the limb got leg swings wrong (owner).
+        return one ? "rep each side" : "reps each side"
     }
 
     /// The big number and the words before the reps.

@@ -405,7 +405,7 @@ extension WorkoutDraft {
     func setInWords(item i: Int, set j: Int, unit: String, plates: Bool) -> String {
         let it = items[i], s = it.sets[j]
         let reps = s.reps.map(String.init) ?? s.targetReps?.label ?? "–"
-        let repWord = (s.reps == 1 ? "rep" : "reps") + (it.perSide == true ? " each \(it.sideWord)" : "")
+        let repWord = (s.reps == 1 ? "rep" : "reps") + (it.perSide == true ? " each side" : "")
         let weight = { (x: Double) in "\(TrainingMath.number(x)) \(unit)" }
         let held = Self.heldWords
         let gear = gearInWords(item: i, set: j, unit: unit)
@@ -417,7 +417,7 @@ extension WorkoutDraft {
         case .loadReps:
             switch it.implement {
             case .dumbbells?, .kettlebells?, .bells?: line = "\(reps) \(repWord)" + (gear.map { " with \($0)" } ?? "")
-            default: line = "\(gear ?? "–") × \(reps)" + (it.perSide == true ? " each \(it.sideWord)" : "")
+            default: line = "\(gear ?? "–") × \(reps)" + (it.perSide == true ? " each side" : "")
             }
         case .bodyweight:
             let l = s.load ?? 0
