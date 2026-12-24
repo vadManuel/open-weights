@@ -679,13 +679,16 @@ final class AppModel {
         do {
             try workouts.swap(&w, item: index, to: exerciseId, gym: gyms.first { $0.id == w.gymId })
             activeWorkout = w
-            if w.guide != nil { guide { w, now in w.resyncGuide(now: now) } }
+            // The swapped sets start over as the new exercise: a clock the old one started
+            // (get-ready, hold) never runs on into it. Not held back by the double-tap guard.
+            let swapped = Set(old.sets.filter { !$0.done && $0.skipped != true }.map(\.id))
+            if w.guide != nil { guide(automatic: true) { w, now in w.restartStep(ids: swapped, now: now) } }
             let name = w.items.first { $0.exerciseId == exerciseId }?.name ?? exerciseId
             message = "Swapped \(old.name) for \(name)"
             undo = { [weak self] in
                 guard let self, self.activeWorkout?.startedAt == before.startedAt else { return }
                 self.activeWorkout = before
-                if before.guide != nil { self.guide { w, now in w.resyncGuide(now: now) } }
+                if before.guide != nil { self.guide(automatic: true) { w, now in w.restartStep(ids: swapped, now: now) } }
                 self.message = nil
             }
         } catch {

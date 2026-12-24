@@ -87,8 +87,8 @@ struct HoldTests {
         #expect(w.guide?.phase == .ready)
         _ = w.skipClock(now: t)
         #expect(w.guide?.phase == .hold)
-        _ = w.setHold(false, item: i, set: j, at: t) // a running hold isn't interrupted
-        #expect(w.guide?.phase == .hold)
+        _ = w.setHold(false, item: i, set: j, at: t) // a running hold isn't interrupted, nor changed under it
+        #expect(w.guide?.phase == .hold && w.items[i].sets[j].hold == true)
     }
 
     @Test func setStringsForHolds() {

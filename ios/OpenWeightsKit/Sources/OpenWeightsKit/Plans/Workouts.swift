@@ -526,6 +526,27 @@ public struct Workouts: Sendable {
         }
     }
 
+    /// The heaviest weight of the latest session with loaded sets that aren't reps (a carry,
+    /// a loaded hold), in the user's units. Effort can't set those weights, so last time's does.
+    public func lastHeldLoad(_ exerciseId: String, units: Units) throws -> Double? {
+        try db.writer.read { db in
+            try Double.fetchOne(db, sql: """
+                SELECT MAX(l.load_kg) FROM set_log l WHERE l.is_warmup = 0 AND l.load_kg > 0 AND l.reps IS NULL
+                  AND l.session_exercise_id = (
+                    SELECT e.id FROM session_exercise e JOIN session s ON s.id = e.session_id
+                    WHERE e.exercise_id = ? AND EXISTS (SELECT 1 FROM set_log x WHERE x.session_exercise_id = e.id
+                          AND x.is_warmup = 0 AND x.load_kg > 0 AND x.reps IS NULL)
+                    ORDER BY s.started_at DESC LIMIT 1)
+                """, arguments: [exerciseId])
+        }.map { units.load(fromKg: $0) }
+    }
+
+    /// Whether a set's weight comes from `lastHeldLoad`: a carry or loaded hold the plan gives
+    /// no fixed weight for (assisted moves keep their help).
+    static func usesHeldLoad(_ measure: Measure, hold: Bool) -> Bool {
+        measure == .loadDistance || measure == .loadTime || (measure == .loadReps && hold)
+    }
+
     public func lastTime(_ exerciseId: String, measure: Measure, units: Units, holds: Bool? = nil) throws -> String? {
         try db.writer.read { db in
             let isHold = { (s: SetLog) in !measure.isTimed && s.reps == nil && s.timeS != nil }
@@ -640,10 +661,15 @@ public struct Workouts: Sendable {
                                                 sets: p.sets.reduce(0) { $0 + $1.count },
                                                 since: plan?.programPlan?.start_date, units: units, implement: implement)
                     : nil
+                // Carries and loaded holds: last time's weight, since effort can't set it.
+                let held = !assisted && p.sets.contains { Self.usesHeldLoad(i.measure, hold: $0.time_s != nil && $0.reps == nil) }
+                    ? try lastHeldLoad(chosen, units: units).map { l in implement.map { resolver.round(l, with: $0) } ?? TrainingMath.roundedLoad(l) }
+                    : nil
                 for group in Array(repeating: p.sets, count: rounds).flatMap({ $0 }) {
                     let target = resolver.target(group.intensity, reps: group.reps, measure: i.measure, e1rmKg: e1rm, topSet: topSet)
+                    let heldLoad = Self.usesHeldLoad(i.measure, hold: group.time_s != nil && group.reps == nil) ? held : nil
                     let load = double ?? (assisted ? (group.intensity.load.map { -abs($0) } ?? lastHelp)
-                        : target.map { t in implement.map { resolver.round(t, with: $0) } ?? TrainingMath.roundedLoad(t) })
+                        : target.map { t in implement.map { resolver.round(t, with: $0) } ?? TrainingMath.roundedLoad(t) } ?? heldLoad)
                     if group.kind == "top", topSet == nil { topSet = load }
                     for _ in 0..<group.count {
                         var set = WorkoutDraft.PlannedSet(kind: group.kind, targetReps: group.reps, targetTimeS: group.time_s,

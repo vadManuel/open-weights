@@ -457,6 +457,20 @@ extension WorkoutDraft {
         return goTo(next, at: now, from: nil)
     }
 
+    /// The exercise of the sets `ids` changed (a swap). If guided mode is on one of them, its
+    /// get-ready or hold clock belonged to the old exercise: the step starts over as the new
+    /// one's, so nothing it didn't start can log it. A pause stays a pause. Otherwise as
+    /// `resyncGuide`.
+    public mutating func restartStep(ids: Set<UUID>, now: Date) -> [GuideEvent] {
+        guard let g = guide, let current = g.current, ids.contains(current),
+              [.set, .ready, .hold].contains(g.phase), let step = guideStep, isPending(step) else { return resyncGuide(now: now) }
+        let paused = g.isPaused
+        if paused { resumeGuide(now: now) }
+        let events = enter(step, at: now)
+        if paused { pauseGuide(now: now); return [] }
+        return events.isEmpty ? [.go(newExercise: true)] : events
+    }
+
     /// A set was unticked in the list. If it comes before where guided mode is (or guided
     /// mode is done), guided goes back to it and carries on from there: the way to undo an
     /// accidental Set done. Sets after it that are done stay done and are passed over.
@@ -528,6 +542,8 @@ extension WorkoutDraft {
         case .ready:
             if case let .cardio(k) = step { return startInterval(0, of: k, at: t, from: t) }
             guard case let .set(i, j) = step else { return [] }
+            // The set stopped being timed under the clock (changed to reps): start it fresh.
+            guard items[i].measure(of: items[i].sets[j]).isTimed else { return enter(step, at: t) }
             let side = Double(items[i].sets[j].holdSeconds)
             // A one-side stretch: the left side, a switch, then the right side, as one hold.
             let seconds = items[i].twoSides ? 2 * side + Stretching.switchSeconds(items[i].exerciseId) : side
@@ -540,6 +556,8 @@ extension WorkoutDraft {
             return [.go(newExercise: false)]
         case .hold:
             guard case let .set(i, j) = step else { return [] }
+            // A hold never logs a set that isn't timed any more: that set starts fresh instead.
+            guard items[i].measure(of: items[i].sets[j]).isTimed else { return enter(step, at: t) }
             items[i].sets[j].timeS = items[i].sets[j].holdSeconds
             items[i].sets[j].fillFromTarget()
             items[i].sets[j].done = true
@@ -586,6 +604,8 @@ extension WorkoutDraft {
     /// (reps) or its get-ready (hold). A running hold ends with Hold to stop instead.
     public mutating func setHold(_ on: Bool, item i: Int, set j: Int, at t: Date = .now) -> [GuideEvent] {
         guard items.indices.contains(i), items[i].sets.indices.contains(j), !items[i].sets[j].done else { return [] }
+        // A running hold is that set's own: it stays a hold until it's logged.
+        if guideStep == .set(item: i, set: j), guide?.phase == .hold { return [] }
         items[i].sets[j].setHold(on)
         guard guideStep == .set(item: i, set: j), let phase = guide?.phase, phase == .ready || phase == .set else { return [] }
         return enter(.set(item: i, set: j), at: t)

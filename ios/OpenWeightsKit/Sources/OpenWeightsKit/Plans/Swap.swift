@@ -115,23 +115,32 @@ extension Workouts {
         item.perSide = info.ex?.unilateral == true ? true : nil
         item.stretch = custom[exerciseId] == nil && Stretching.isStretch(exerciseId, catalog: catalog) ? true : nil
         item.alternates = ([old.substitutedFor ?? old.exerciseId] + (old.alternates ?? [])).filter { $0 != exerciseId }.nilIfEmpty
+        item.canHold = info.ex?.hold
+        item.lastHold = info.ex?.hold == true ? try lastTime(exerciseId, measure: info.measure, units: units, holds: true) : nil
         let e1rm = info.measure == .loadReps ? try currentE1rmKg(exerciseId) : nil
         item.calibrate = info.measure == .loadReps && e1rm == nil
+        let held = item.assisted == true ? nil : try lastHeldLoad(exerciseId, units: units)
+            .map { l in item.implement.map { resolver.round(l, with: $0) } ?? TrainingMath.roundedLoad(l) }
 
         func converted(_ s: WorkoutDraft.PlannedSet) -> WorkoutDraft.PlannedSet {
             var s = s
-            if info.measure != old.measure {
-                // Reps don't carry over to a timed hold (or back): use the app's defaults.
-                s.targetReps = info.measure == .time ? nil : (s.targetReps ?? .exact(8))
-                s.targetTimeS = info.measure == .time ? (s.targetTimeS ?? 30) : nil
+            let wasHold = s.hold
+            // Only an exercise the catalog marks as holdable keeps a set's hold.
+            if info.measure.isTimed || info.ex?.hold != true { s.hold = nil }
+            if info.measure != old.measure || s.hold != wasHold {
+                // Reps don't carry over to a timed set (or back): use the app's defaults.
+                let timed = info.measure.isTimed || s.hold == true
+                s.targetReps = timed ? nil : (s.targetReps ?? .exact(8))
+                s.targetTimeS = timed ? (s.targetTimeS ?? 30) : nil
                 s.targetDistanceM = info.measure == .loadDistance ? s.targetDistanceM : nil
             }
             var load: Double?
             if item.assisted == true { load = help }
-            if info.measure == .loadReps, let e1rm, let reps = s.targetReps {
+            if info.measure == .loadReps, s.hold != true, let e1rm, let reps = s.targetReps {
                 let raw = TrainingMath.load(forE1rm: units.load(fromKg: e1rm), reps: reps.low, rpe: s.targetRpe ?? 8)
                 load = item.implement.map { resolver.round(raw, with: $0) } ?? TrainingMath.roundedLoad(raw)
             }
+            if load == nil, Self.usesHeldLoad(info.measure, hold: s.hold == true) { load = held }
             s.suggestedLoad = load
             s.load = load
             s.reps = s.targetReps?.low
