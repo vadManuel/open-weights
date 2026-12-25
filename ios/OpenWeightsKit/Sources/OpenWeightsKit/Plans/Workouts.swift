@@ -541,6 +541,36 @@ public struct Workouts: Sendable {
         }.map { units.load(fromKg: $0) }
     }
 
+    /// Where a weighted exercise starts when nothing sets its weight (added mid-workout, or a
+    /// plan set with only reps): what the user's history says these reps weigh with about 2 left,
+    /// but never more than the last session's heaviest weight (the estimate can come from older,
+    /// heavier days, and a set too long to estimate from doesn't lower it); for carries and
+    /// loaded holds, last time's weight. Nil with no history: the user picks.
+    func startingLoad(_ exerciseId: String, measure: Measure, reps: Int, units: Units,
+                      implement: LoadResolver.Implement?, resolver: LoadResolver) throws -> Double? {
+        var raw: Double?
+        if measure == .loadReps {
+            let last = try lastRepLoad(exerciseId, units: units)
+            let estimate = try currentE1rmKg(exerciseId).map { TrainingMath.load(forE1rm: units.load(fromKg: $0), reps: reps, rpe: 8) }
+            raw = last.map { min($0, estimate ?? $0) }
+        } else if Self.usesHeldLoad(measure, hold: false) {
+            raw = try lastHeldLoad(exerciseId, units: units)
+        }
+        return raw.map { l in implement.map { resolver.round(l, with: $0) } ?? TrainingMath.roundedLoad(l) }
+    }
+
+    /// The heaviest weight of the latest session with weighted rep sets, in the user's units.
+    func lastRepLoad(_ exerciseId: String, units: Units) throws -> Double? {
+        try db.writer.read { db in
+            try Double.fetchOne(db, sql: """
+                SELECT MAX(l.load_kg) FROM set_log l JOIN session_exercise e ON e.id = l.session_exercise_id
+                JOIN session s ON s.id = e.session_id
+                WHERE e.exercise_id = ? AND l.is_warmup = 0 AND l.load_kg > 0 AND l.reps IS NOT NULL AND \(TrendExclusion.counts)
+                GROUP BY s.id ORDER BY s.started_at DESC LIMIT 1
+                """, arguments: [exerciseId])
+        }.map { units.load(fromKg: $0) }
+    }
+
     /// Whether a set's weight comes from `lastHeldLoad`: a carry or loaded hold the plan gives
     /// no fixed weight for (assisted moves keep their help).
     static func usesHeldLoad(_ measure: Measure, hold: Bool) -> Bool {
@@ -665,11 +695,17 @@ public struct Workouts: Sendable {
                 let held = !assisted && p.sets.contains { Self.usesHeldLoad(i.measure, hold: $0.time_s != nil && $0.reps == nil) }
                     ? try lastHeldLoad(chosen, units: units).map { l in implement.map { resolver.round(l, with: $0) } ?? TrainingMath.roundedLoad(l) }
                     : nil
+                let phase = WorkoutDraft.optionalPhase(block.phase)
                 for group in Array(repeating: p.sets, count: rounds).flatMap({ $0 }) {
                     let target = resolver.target(group.intensity, reps: group.reps, measure: i.measure, e1rmKg: e1rm, topSet: topSet)
                     let heldLoad = Self.usesHeldLoad(i.measure, hold: group.time_s != nil && group.reps == nil) ? held : nil
+                    // Only reps given: start from history. Not in a warm-up or cool-down, where a
+                    // working weight would be too heavy.
+                    let open = phase == nil && i.measure == .loadReps && group.time_s == nil && group.intensity.saysNothing
+                        ? try startingLoad(chosen, measure: i.measure, reps: group.reps?.low ?? 8, units: units, implement: implement, resolver: resolver)
+                        : nil
                     let load = double ?? (assisted ? (group.intensity.load.map { -abs($0) } ?? lastHelp)
-                        : target.map { t in implement.map { resolver.round(t, with: $0) } ?? TrainingMath.roundedLoad(t) } ?? heldLoad)
+                        : target.map { t in implement.map { resolver.round(t, with: $0) } ?? TrainingMath.roundedLoad(t) } ?? heldLoad ?? open)
                     if group.kind == "top", topSet == nil { topSet = load }
                     for _ in 0..<group.count {
                         var set = WorkoutDraft.PlannedSet(kind: group.kind, targetReps: group.reps, targetTimeS: group.time_s,
@@ -680,7 +716,6 @@ public struct Workouts: Sendable {
                     }
                 }
                 let needsHistory = i.measure == .loadReps && e1rm == nil && p.sets.contains { $0.intensity.rpe != nil && $0.intensity.load == nil }
-                let phase = WorkoutDraft.optionalPhase(block.phase)
                 // Warm-up and cool-down moves flow one into the next unless the plan says otherwise.
                 // Stretches flow one into the next, like warm-up and cool-down moves.
                 let isStretch = custom[chosen] == nil && Stretching.isStretch(chosen, catalog: catalog)
@@ -784,10 +819,11 @@ public struct Workouts: Sendable {
         let stretch = custom[exerciseId] == nil && Stretching.isStretch(exerciseId, catalog: catalog)
         let resolver = try resolver(units, gym: gym)
         let implement = i.ex.map { resolver.implement(for: $0, gym: gym) }
-        let help = assisted ? try startingHelp(exerciseId, gym: gym, units: units, reps: 8, rpe: nil, implement: implement, resolver: resolver) : nil
+        let load = assisted ? try startingHelp(exerciseId, gym: gym, units: units, reps: 8, rpe: nil, implement: implement, resolver: resolver)
+            : try startingLoad(exerciseId, measure: i.measure, reps: 8, units: units, implement: implement, resolver: resolver)
         return .init(exerciseId: exerciseId, name: i.name, measure: i.measure,
                      restS: stretch ? 0 : Self.defaultRestS(measure: i.measure, mechanic: i.ex?.mechanic), group: group,
-                     sets: [.init(targetReps: i.measure.isTimed ? nil : .exact(8), targetTimeS: i.measure.isTimed ? 30 : nil, suggestedLoad: help)],
+                     sets: [.init(targetReps: i.measure.isTimed ? nil : .exact(8), targetTimeS: i.measure.isTimed ? 30 : nil, suggestedLoad: load)],
                      calibrate: false, lastTime: try lastTime(exerciseId, measure: i.measure, units: units, holds: i.ex?.hold == true ? false : nil),
                      implement: implement,
                      perSide: i.ex?.unilateral == true ? true : nil,

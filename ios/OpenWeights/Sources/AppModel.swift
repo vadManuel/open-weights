@@ -422,7 +422,15 @@ final class AppModel {
               var item = try? workouts.item(for: id, group: (w.items.map(\.group).max() ?? -1) + 1, gym: gyms.first { $0.id == w.gymId })
         else { return }
         // Changing a saved workout: there's no tick, so what's added counts as done.
-        if w.editing != nil { item.sets = item.sets.map { var s = $0; s.fillFromTarget(); s.done = true; return s } }
+        // Its weight stays for the user to fill in: a suggestion isn't what they lifted.
+        if w.editing != nil {
+            item.sets = item.sets.map {
+                var s = $0
+                if item.assisted != true { s.suggestedLoad = nil; s.load = nil }
+                s.fillFromTarget(); s.done = true
+                return s
+            }
+        }
         w.items.append(item)
         activeWorkout = w
     }

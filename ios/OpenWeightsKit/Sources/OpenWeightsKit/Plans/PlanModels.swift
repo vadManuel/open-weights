@@ -148,6 +148,11 @@ public struct Intensity: Codable, Sendable, Equatable {
         self.rpe = rpe; self.pct_e1rm = pct_e1rm; self.pct_of_top = pct_of_top; self.load = load
         self.bodyweight = bodyweight; self.assisted = assisted
     }
+
+    /// No weight and no effort to work one out from ("no weight" on purpose counts as saying so).
+    public var saysNothing: Bool {
+        rpe == nil && pct_e1rm == nil && pct_of_top == nil && load == nil && bodyweight != true && assisted != true
+    }
 }
 
 public struct Segment: Codable, Sendable, Equatable {
